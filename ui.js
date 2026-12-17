@@ -150,7 +150,7 @@ function availInfo() {
   const n = availRows().length, m = S.rows.length;
   infoSheet(t('CTGrow Avail'), [
     t('Shows items that have a CT - ITEM CODE and a CTGrow OH Qty above 0.'),
-    S.hbOnly ? t('HB Only is ON: only items marked HB are shown.') : t('HB Only is OFF: all items are shown.'),
+    (S.hbOnly ? t('HB Only is ON: only items marked HB are shown.') : t('HB Only is OFF: all items are shown.')) + ' ' + t('Shared for everyone'),
     t('Sorted by size, A to Z. Y = available, N = not available.'),
     t('Showing') + ' ' + fmtNum(n) + ' ' + t('of') + ' ' + fmtNum(m) + ' ' + t('rows in the Avail tab.'),
     t('To make an item show up, submit a counting or transfer record.')]);
