@@ -1,5 +1,5 @@
 // Screens: Counting, Transfer, Avail CTGrow (list + detail), Notes, Audit. Plain DOM, no framework.
-import { S, subscribe, editRow, setHb, addRecord, noteAdd, noteEdit, noteDel, loadCatalog, refreshNow, logout } from './store.js';
+import { S, subscribe, editRow, setHb, addItem, skipItem, addRecord, noteAdd, noteEdit, noteDel, loadCatalog, refreshNow, logout } from './store.js';
 import { fmtNum, norm } from './format.js';
 import { t, getLang, setLang } from './i18n.js';
 import * as api from './api.js';
@@ -43,6 +43,17 @@ const mdy = iso => { const p = String(iso).slice(0, 10).split('-'); return Numbe
 
 // ---------------- list rules (same as the AppSheet slice "Avail CTGrow 2") ----------------
 const isTrue = v => v === true || String(v).toUpperCase() === 'TRUE';
+// New items: plants with CTGrow OH Qty above 0 in CG INVENTORY whose CT - ITEM CODE is not on the Avail tab yet and was not marked "Not needed".
+export function newItems() {
+  if (!S.cat || !S.loaded) return [];
+  const have = new Set(S.rows.map(r => String(r.code).toLowerCase())), out = [], seen = new Set();
+  S.cat.items.forEach(i => {
+    const code = String(i[1] || '').trim(), c = code.toLowerCase(), oh = Number(i[4]);
+    if (!code || !(oh > 0) || seen.has(c) || have.has(c) || S.skipped.includes(c) || S.added.includes(c)) return;
+    seen.add(c); out.push({ code, name: i[0], oh });
+  });
+  return out.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+}
 export const baseRows = () => S.rows.filter(r => r.code && typeof r.oh === 'number' && r.oh > 0);
 const bySize = (a, b) => (a.size < b.size ? -1 : a.size > b.size ? 1 : a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
 const availRows = () => baseRows().filter(r => !S.hbOnly || isTrue(r.hb)).sort(bySize);
@@ -135,6 +146,8 @@ function checkbox(on, label, onTap) {
 }
 function renderAvail(box) {
   const rows = availRows(), q = norm(U.q), shown = rows.filter(r => match(r, q));
+  const nn = newItems().length;
+  if (nn) box.append(h('button', { class: 'nudge', type: 'button', onclick: newItemsSheet }, h('span', {}, h('b', {}, nn === 1 ? t('1 new item now has CTGrow on hand') : fmtNum(nn) + ' ' + t('new items now have CTGrow on hand')), h('small', {}, t('Tap to add them to this list'))), h('span', { class: 'btn sm primary' }, t('Review'))));
   box.append(h('div', { class: 'sect' }, h('span', { class: 'grow' }, t('CTGrow Avail Filter'))));
   box.append(h('div', { class: 'card-t ftable' }, h('div', { class: 'th' }, '#'), h('div', { class: 'th', style: 'grid-column:2/4' }, t('Filter')),
     h('div', { class: 'td name' }, ''), h('div', { class: 'td', style: 'grid-column:2/4;justify-content:space-between' }, h('b', {}, t('HB Only')), checkbox(S.hbOnly, t('HB Only'), () => setHb(!S.hbOnly)))));
@@ -146,6 +159,21 @@ function renderAvail(box) {
     h('div', { class: 'nm' }, h('b', {}, r.name), h('small', {}, [r.size, r.loc].filter(Boolean).join(' · '))), h('span', { class: 'yn ' + (isTrue(r.avail) ? 'y' : 'n') }, isTrue(r.avail) ? 'Y' : 'N'))));
   box.append(list);
 }
+function newItemsSheet() {
+  const body = h('div', { class: 'body' }), draw = () => {
+    body.textContent = '';
+    const items = newItems();
+    if (!items.length) { body.append(h('div', { class: 'empty' }, h('b', {}, t('All done')), t('No new items right now.'))); renderList(); return; }
+    body.append(h('p', { class: 'hintline' }, t('These items have CTGrow OH Qty above 0 but are not in the Avail list yet. Add puts the item in the list. Not needed hides it from this message.')));
+    items.forEach(it => body.append(h('div', { class: 'nirow' },
+      h('div', { class: 'nm' }, h('b', {}, it.name), h('small', {}, it.code + ' · ' + t('CTGrow OH Qty') + ' ' + fmtNum(it.oh))),
+      h('div', { class: 'niact' },
+        h('button', { class: 'btn sm primary', type: 'button', onclick: () => { addItem(it.code); draw(); } }, t('Add')),
+        h('button', { class: 'btn sm', type: 'button', onclick: () => { skipItem(it.code); draw(); } }, t('Not needed'))))));
+    renderList();
+  };
+  sheetOpen(t('New items'), body); draw();
+}
 function availInfo() {
   const n = availRows().length, m = S.rows.length;
   infoSheet(t('CTGrow Avail'), [
@@ -153,7 +181,7 @@ function availInfo() {
     (S.hbOnly ? t('HB Only is ON: only items marked HB are shown.') : t('HB Only is OFF: all items are shown.')) + ' ' + t('Shared for everyone'),
     t('Sorted by size, A to Z. Y = available, N = not available.'),
     t('Showing') + ' ' + fmtNum(n) + ' ' + t('of') + ' ' + fmtNum(m) + ' ' + t('rows in the Avail tab.'),
-    t('To make an item show up, submit a counting or transfer record.')]);
+    t('To make an item show up, submit a counting or transfer record, or add it from the new items message.')]);
 }
 function openDetail(r) { U.sel = r.code; if (!wide()) $('#main').classList.add('phone-detail'); renderList(); renderDetail(); $('#detailpane').scrollTop = 0; }
 function closeDetail() { U.sel = null; $('#main').classList.remove('phone-detail'); renderList(); renderDetail(); }
@@ -396,21 +424,12 @@ function renderList() {
 function renderAll() { renderWho(); renderTabs(); renderList(); renderDetail(); renderPill(); }
 
 // ---------------- menu / theme ----------------
-const THEME_NAME = { auto: 'Automatic', light: 'Light', dark: 'Dark' };
-const getTheme = () => { try { const v = localStorage.getItem('cgi_theme'); return v === 'light' || v === 'dark' ? v : 'auto'; } catch (e) { return 'auto'; } };
-const nextTheme = () => ({ auto: 'light', light: 'dark', dark: 'auto' }[getTheme()]);
-function setTheme(v) {
-  try { if (v === 'auto') localStorage.removeItem('cgi_theme'); else localStorage.setItem('cgi_theme', v); } catch (e) { /* ignore */ }
-  if (v === 'auto') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = v;
-  toast(t('Theme') + ': ' + t(THEME_NAME[v]));
-}
 export function openMenu() {
   const m = $('#menu'); m.textContent = '';
   m.append(h('div', { class: 'info' }, t('Signed in as') + ' ' + (S.user ? S.user.name : '')));
   if (S.user && S.user.email) m.append(h('div', { class: 'info' }, S.user.email));
   if (S.lastErr) m.append(h('div', { class: 'errl' }, S.lastErr));
   m.append(
-    h('button', { type: 'button', onclick: () => { m.hidden = true; setTheme(nextTheme()); } }, t('Theme') + ': ' + t(THEME_NAME[getTheme()]) + ' → ' + t(THEME_NAME[nextTheme()])),
     h('button', { type: 'button', onclick: () => { m.hidden = true; applyLang(getLang() === 'es' ? 'en' : 'es'); } }, t('Language') + ': ' + (getLang() === 'es' ? 'Español → English' : 'English → Español')),
     h('button', { type: 'button', onclick: () => { m.hidden = true; showFeedback(false); } }, t('Give feedback')),
     h('a', { href: 'https://cascadetropicals.github.io/ctg-dash-app/' }, t('Open CTG Dash')),
@@ -441,7 +460,7 @@ export function mount() {
     if (what === 'status') return renderPill();
     if (what === 'rejected') toast(x);
     if (what === 'catalog' && (U.tab === 'count' || U.tab === 'transfer') && !$('#scroll form')) return renderList();
-    if (what === 'catalog') return;
+    if (what === 'catalog') return U.tab === 'avail' && !$('#overlay').children.length ? renderList() : undefined;
     cancelAnimationFrame(raf);
     raf = requestAnimationFrame(() => {
       renderWho(); renderTabs(); renderPill();

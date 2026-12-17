@@ -1,7 +1,7 @@
 @font-face{font-family:'Figtree';src:url(figtree-latin-wght-normal.woff2) format('woff2');font-weight:300 900;font-display:swap}
 @font-face{font-family:'Bricolage Grotesque';src:url(bricolage-grotesque-latin-wght-normal.woff2) format('woff2');font-weight:200 800;font-display:swap}
 :root{
-  color-scheme:light dark;
+  color-scheme:light;
   --paper:#f3f5f1;--surface:#ffffff;--ink:#1b2a23;--ink-2:#4f5f57;--ink-3:#7a8880;
   --line:#d9e0d8;--line-2:#e8ece6;
   --spruce:#145c47;--spruce-press:#0d4636;--on-spruce:#ffffff;--spruce-tint:#e1efe8;
@@ -194,3 +194,10 @@ button{cursor:pointer}
 .dhead .icon-btn svg{width:24px;height:24px}
 .btn.sm svg{width:18px;height:18px}
 .main,.listpane,.scroll{min-width:0}
+
+.nudge{display:flex;align-items:center;gap:12px;width:calc(100% - 24px);margin:12px 12px 0;padding:12px 14px;border:1.5px solid var(--line);border-radius:14px;background:var(--spruce-tint);text-align:left}
+.nudge>span:first-child{flex:1;min-width:0}.nudge b{display:block;font-size:16px}.nudge small{display:block;color:var(--ink-3);font-size:13px;margin-top:2px}
+.nirow{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--line-2)}
+.nirow .nm{flex:1;min-width:0}.nirow .nm b{display:block}.nirow .nm small{display:block;color:var(--ink-3)}
+.niact{display:flex;gap:8px;flex-shrink:0}
+@media (max-width:480px){.nirow{flex-wrap:wrap}.niact{width:100%}.niact .btn{flex:1}}

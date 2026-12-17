@@ -1,5 +1,5 @@
 // Network-first app shell. Bump the version here AND in config.js on every release (build.sh checks both).
-const V = 'cgi-v1';
+const V = 'cgi-v2';
 const SHELL = ['./', 'index.html', 'manifest.webmanifest', 'app.css', 'main.js', 'ui.js', 'store.js', 'api.js', 'demo.js', 'i18n.js', 'format.js', 'config.js',
   'figtree-latin-wght-normal.woff2', 'bricolage-grotesque-latin-wght-normal.woff2', 'icon.svg', 'icon-192.png', 'icon-512.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(V).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });

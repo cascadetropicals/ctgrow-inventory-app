@@ -4,7 +4,7 @@ import { CONFIG } from './config.js';
 import { uid } from './format.js';
 
 const K = { session: 'cgi_session', queue: 'cgi_queue', cache: 'cgi_cache', cat: 'cgi_cat' };
-export const S = { user: null, token: '', rows: [], notes: [], hbOnly: false, cat: null, catAt: 0, status: 'saved', queue: [], lastErr: '', ver: '', loaded: false, fromCache: false, cacheAt: 0, auditDays: 35 };
+export const S = { user: null, token: '', rows: [], notes: [], hbOnly: false, skipped: [], added: [], cat: null, catAt: 0, status: 'saved', queue: [], lastErr: '', ver: '', loaded: false, fromCache: false, cacheAt: 0, auditDays: 35 };
 const subs = new Set();
 export const subscribe = f => { subs.add(f); return () => subs.delete(f); };
 const emit = (w, x) => subs.forEach(f => { try { f(w, x); } catch (e) { console.error(e); } });
@@ -22,7 +22,7 @@ export function restore() {
   S.token = s.token; S.user = { name: s.name, email: s.email };
   S.queue = jget(K.queue) || [];
   const c = jget(K.cache);
-  if (c && c.rows) { S.rows = c.rows; S.notes = c.notes || []; S.hbOnly = !!c.hbOnly; S.auditDays = c.auditDays || 35; S.cacheAt = c.at || 0; S.fromCache = true; S.loaded = true; S.queue.forEach(applyLocal); }
+  if (c && c.rows) { S.rows = c.rows; S.notes = c.notes || []; S.hbOnly = !!c.hbOnly; S.skipped = c.skipped || []; S.auditDays = c.auditDays || 35; S.cacheAt = c.at || 0; S.fromCache = true; S.loaded = true; S.queue.forEach(applyLocal); }
   const cat = jget(K.cat); if (cat && cat.items) { S.cat = cat; S.catAt = cat.at || 0; }
   return true;
 }
@@ -43,10 +43,10 @@ export async function load(quiet) {
     if (!quiet && !S.loaded) setStatus('saving');
     const r = await api.call('load', {}, S.token);
     if (r.error) { setStatus('err', r.error); emit('loaderror', r.error); return; }
-    S.rows = r.rows; S.notes = r.notes; S.hbOnly = !!r.hbOnly; S.ver = r.ver; S.auditDays = r.auditDays || 35;
+    S.rows = r.rows; S.notes = r.notes; S.hbOnly = !!r.hbOnly; S.skipped = r.skipped || []; S.added = []; S.ver = r.ver; S.auditDays = r.auditDays || 35;
     S.loaded = true; S.fromCache = false; S.cacheAt = Date.now();
     S.queue.forEach(applyLocal); // keep changes that are still waiting to be sent
-    jset(K.cache, { rows: S.rows, notes: S.notes, hbOnly: S.hbOnly, auditDays: S.auditDays, at: S.cacheAt });
+    jset(K.cache, { rows: S.rows, notes: S.notes, hbOnly: S.hbOnly, skipped: S.skipped, auditDays: S.auditDays, at: S.cacheAt });
     if (!S.queue.length) setStatus('saved'); else emit('status');
     emit('data');
   } catch (e) { onFail(e); }
@@ -71,6 +71,8 @@ const rowOf = (r, fp) => S.rows.find(x => x.r === r && x.fp === fp);
 function applyLocal(op) {
   if (op.t === 'avail') { const row = rowOf(op.r, op.fp); if (row) { Object.assign(row, op.patch); row.edited = op.at || row.edited; } }
   else if (op.t === 'setting') S.hbOnly = op.v === true;
+  else if (op.t === 'addItem') { if (!S.added.includes(op.code.toLowerCase())) S.added.push(op.code.toLowerCase()); }
+  else if (op.t === 'skipItem') { if (!S.skipped.includes(op.code.toLowerCase())) S.skipped.push(op.code.toLowerCase()); }
   else if (op.t === 'count') { const row = S.rows.find(x => x.code === op.code); if (row) row.lc = op.at; }
   else if (op.t === 'noteAdd') { if (!S.notes.some(n => n.pending === op.id)) S.notes.push({ r: 0, text: op.text, fp: '', pending: op.id }); }
   else if (op.t === 'noteEdit') { const n = S.notes.find(x => x.r === op.r && x.fp === op.fp); if (n) n.text = op.text; }
@@ -99,6 +101,8 @@ export function addRecord(kind, rec) {
   const item = S.cat && S.cat.items.find(i => i[0] === rec.plant);
   enqueue({ t: kind, ...rec, code: item ? item[1] : '', at: ptNow() });
 }
+export const addItem = code => enqueue({ t: 'addItem', code });
+export const skipItem = code => enqueue({ t: 'skipItem', code });
 export const noteAdd = text => enqueue({ t: 'noteAdd', text });
 export const noteEdit = (n, text) => enqueue({ t: 'noteEdit', r: n.r, fp: n.fp, text });
 export const noteDel = n => enqueue({ t: 'noteDel', r: n.r, fp: n.fp });
