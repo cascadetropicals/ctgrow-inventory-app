@@ -1,0 +1,457 @@
+// Screens: Counting, Transfer, Avail CTGrow (list + detail), Notes, Audit. Plain DOM, no framework.
+import { S, subscribe, editRow, setHb, addRecord, noteAdd, noteEdit, noteDel, loadCatalog, refreshNow, logout } from './store.js';
+import { fmtNum, norm } from './format.js';
+import { t, getLang, setLang } from './i18n.js';
+import * as api from './api.js';
+
+const $ = s => document.querySelector(s);
+export function h(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === 'class') e.className = v;
+    else if (k === 'text') e.textContent = t(v);
+    else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else e.setAttribute(k, v === true ? '' : (k === 'aria-label' || k === 'title' || k === 'placeholder' ? t(v) : v));
+  }
+  for (const c of kids.flat()) if (c != null && c !== false) e.append(c.nodeType ? c : document.createTextNode(String(c)));
+  return e;
+}
+const svg = d => { const e = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); e.setAttribute('viewBox', '0 0 24 24'); e.setAttribute('aria-hidden', 'true'); e.innerHTML = d; return e; };
+const ICON = {
+  count: '<path d="M4 6h16M4 12h16M4 18h10"/><path d="M17 16l2 2 3-4"/>',
+  transfer: '<path d="M4 8h13l-3-3M20 16H7l3 3"/>',
+  avail: '<path d="M12 3c4 3 6 6 6 9a6 6 0 0 1-12 0c0-3 2-6 6-9z"/><path d="M12 21v-8"/>',
+  notes: '<path d="M5 4h14v16H5z"/><path d="M8 9h8M8 13h8M8 17h5"/>',
+  audit: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  scan: '<path d="M4 8V5h3M20 8V5h-3M4 16v3h3M20 16v3h-3M7 12h10"/>',
+  back: '<path d="M15 5l-7 7 7 7"/>', check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>', chev: '<path d="M9 5l7 7-7 7"/>', plus: '<path d="M12 5v14M5 12h14"/>'
+};
+const TABS = [['count', 'Counting', ICON.count], ['transfer', 'Transfer', ICON.transfer], ['avail', 'Avail CTGrow', ICON.avail], ['notes', 'Notes', ICON.notes], ['audit', 'Audit', ICON.audit]];
+
+// ---------------- state ----------------
+const U = { tab: 'count', sel: null, q: '', forms: { count: null, transfer: null } };
+try { const v = JSON.parse(localStorage.getItem('cgi_ui') || '{}'); if (TABS.some(x => x[0] === v.tab)) U.tab = v.tab; } catch (e) { /* ignore */ }
+const saveUi = () => { try { localStorage.setItem('cgi_ui', JSON.stringify({ tab: U.tab })); } catch (e) { /* ignore */ } };
+const wide = () => matchMedia('(min-width:900px)').matches;
+
+// ---------------- Pacific dates ----------------
+const ptToday = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+const dayNum = iso => { const p = String(iso).slice(0, 10).split('-').map(Number); return Date.UTC(p[0], p[1] - 1, p[2]) / 864e5; };
+const daysAgo = iso => (iso ? Math.round(dayNum(ptToday()) - dayNum(iso)) : null);
+const mdy = iso => { const p = String(iso).slice(0, 10).split('-'); return Number(p[1]) + '/' + Number(p[2]) + '/' + p[0]; };
+
+// ---------------- list rules (same as the AppSheet slice "Avail CTGrow 2") ----------------
+const isTrue = v => v === true || String(v).toUpperCase() === 'TRUE';
+export const baseRows = () => S.rows.filter(r => r.code && typeof r.oh === 'number' && r.oh > 0);
+const bySize = (a, b) => (a.size < b.size ? -1 : a.size > b.size ? 1 : a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+const availRows = () => baseRows().filter(r => !S.hbOnly || isTrue(r.hb)).sort(bySize);
+const match = (r, q) => !q || [r.name, r.code, r.size, r.loc, r.barcode].some(v => norm(v).includes(q));
+function auditRows() {
+  const lim = S.auditDays;
+  return baseRows().map(r => ({ r, d: r.lc ? daysAgo(r.lc) : null })).filter(x => x.d === null || x.d > lim)
+    .sort((a, b) => (a.d === null ? 1e9 : a.d) === (b.d === null ? 1e9 : b.d) ? bySize(a.r, b.r) : (b.d === null ? 1e9 : b.d) - (a.d === null ? 1e9 : a.d));
+}
+
+// ---------------- dialogs ----------------
+function sheetOpen(title, body, footer) {
+  const ov = $('#overlay'), close = () => { ov.hidden = true; ov.textContent = ''; document.body.style.overflow = ''; };
+  const sheet = h('div', { class: 'sheet', role: 'dialog', 'aria-modal': 'true' }, h('header', {}, h('h2', {}, title), h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Close', onclick: close }, '✕')), body, footer || null);
+  ov.textContent = ''; ov.append(sheet); ov.hidden = false; document.body.style.overflow = 'hidden'; ov.onclick = e => { if (e.target === ov) close(); };
+  return close;
+}
+export function toast(msg) {
+  let el = $('#toast'); if (!el) { el = h('div', { id: 'toast', role: 'status' }); document.body.append(el); }
+  el.textContent = t(msg); el.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), 4500);
+}
+function infoSheet(title, lines) {
+  sheetOpen(title, h('div', { class: 'body' }, lines.map(l => h('p', {}, l))));
+}
+const infoBtn = fn => h('button', { class: 'info-btn', type: 'button', 'aria-label': 'Info', title: 'Info', onclick: fn }, 'i');
+function pickList({ title, options, value, onPick, search, plain }) {
+  const list = h('div', { class: 'optlist', role: 'radiogroup' });
+  const draw = q => {
+    list.textContent = '';
+    const f = options.filter(o => !q || norm(o).includes(q));
+    if (!f.length) list.append(h('div', { class: 'empty' }, t('Nothing found')));
+    f.slice(0, 300).forEach(o => list.append(h('button', { class: 'opt', type: 'button', role: 'radio', 'aria-checked': String(o === value), onclick: () => { close(); onPick(o); } }, h('i', {}), h('span', {}, o))));
+  };
+  const inp = h('input', { type: 'search', placeholder: 'Search', 'aria-label': 'Search', autocomplete: 'off' });
+  inp.addEventListener('input', () => draw(norm(inp.value)));
+  const close = sheetOpen(title, h('div', { style: 'display:flex;flex-direction:column;min-height:0' }, search ? h('div', { class: 'search' }, inp) : null, h('div', { class: 'body', style: 'padding:6px 8px' }, list)));
+  draw('');
+  if (search && wide()) inp.focus();
+}
+function confirmBox(title, text, okLabel, danger, run) {
+  const close = sheetOpen(title, h('div', { class: 'body' }, h('p', {}, text)), h('footer', {}, h('button', { class: 'btn', type: 'button', onclick: () => close() }, t('Cancel')), h('button', { class: 'btn ' + (danger ? 'danger' : 'primary'), type: 'button', onclick: () => { close(); run(); } }, t(okLabel))));
+}
+
+// ---------------- scanner (camera barcode reader where the phone supports it) ----------------
+async function scan(onCode) {
+  if (!('BarcodeDetector' in window) || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { toast('Scanning is not supported on this phone. Type the number.'); return; }
+  let stream, stop = false;
+  const video = h('video', { playsinline: '', muted: '', style: 'width:100%;border-radius:12px;background:#000;max-height:60dvh' });
+  const close = sheetOpen(t('Scan UPC'), h('div', { class: 'body' }, video, h('p', { class: 'hintline' }, t('Point the camera at the barcode.'))));
+  const end = () => { stop = true; if (stream) stream.getTracks().forEach(x => x.stop()); close(); };
+  $('#overlay').addEventListener('click', () => { stop = true; if (stream) stream.getTracks().forEach(x => x.stop()); }, { once: true });
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+    video.srcObject = stream; await video.play();
+    const det = new BarcodeDetector({ formats: ['upc_a', 'upc_e', 'ean_13', 'ean_8', 'code_128'] });
+    const tick = async () => {
+      if (stop) return;
+      try { const r = await det.detect(video); if (r.length) { const v = r[0].rawValue; end(); onCode(v); return; } } catch (e) { /* keep trying */ }
+      setTimeout(tick, 250);
+    };
+    tick();
+  } catch (e) { end(); toast('Camera not available. Type the number.'); }
+}
+
+// ---------------- chrome ----------------
+const PILL = { saved: 'Saved', saving: 'Saving…', offline: 'Offline – will send later', err: 'Problem – tap to retry' };
+const hmPT = ms => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+function renderPill() {
+  const p = $('#pill'); p.className = 'pill ' + (S.status === 'saved' ? '' : S.status);
+  $('#pillText').textContent = S.fromCache && S.status !== 'saving' && S.status !== 'err'
+    ? (S.status === 'offline' ? t('Saved copy') + ' ' + hmPT(S.cacheAt) : t('Updating…'))
+    : t(PILL[S.status]) + (S.status === 'offline' && S.queue.length ? ' (' + S.queue.length + ')' : '');
+  p.title = S.lastErr || '';
+}
+function renderTabs() {
+  const nav = $('#tabs'); nav.textContent = '';
+  const nAudit = S.loaded ? auditRows().length : 0;
+  TABS.forEach(([id, label, icon]) => nav.append(h('button', { class: 'tab', type: 'button', role: 'tab', 'aria-selected': String(U.tab === id), onclick: () => go(id) },
+    svg(icon), h('span', {}, t(label)), id === 'audit' && nAudit ? h('b', { class: 'cnt' }, nAudit > 99 ? '99+' : nAudit) : null)));
+}
+function go(tab, keepSel) {
+  U.tab = tab; if (!keepSel) { U.sel = null; $('#main').classList.remove('phone-detail'); } U.q = ''; $('#search').value = ''; saveUi(); renderAll();
+  $('#scroll').scrollTop = 0;
+}
+function renderWho() { const w = $('#whoami'); w.textContent = S.user ? S.user.name : ''; w.hidden = !S.user; $('#userInit').textContent = S.user && S.user.name ? S.user.name[0].toUpperCase() : '?'; }
+
+// ---------------- Avail CTGrow ----------------
+function checkbox(on, label, onTap) {
+  return h('button', { class: 'cbx' + (on ? ' on' : ''), type: 'button', role: 'checkbox', 'aria-checked': String(!!on), 'aria-label': label, onclick: onTap }, on ? svg(ICON.check) : null);
+}
+function renderAvail(box) {
+  const rows = availRows(), q = norm(U.q), shown = rows.filter(r => match(r, q));
+  box.append(h('div', { class: 'sect' }, h('span', { class: 'grow' }, t('CTGrow Avail Filter'))));
+  box.append(h('div', { class: 'card-t ftable' }, h('div', { class: 'th' }, '#'), h('div', { class: 'th', style: 'grid-column:2/4' }, t('Filter')),
+    h('div', { class: 'td name' }, ''), h('div', { class: 'td', style: 'grid-column:2/4;justify-content:space-between' }, h('b', {}, t('HB Only')), checkbox(S.hbOnly, t('HB Only'), () => setHb(!S.hbOnly)))));
+  box.append(h('div', { class: 'sect' }, h('span', { class: 'grow' }, t('CTGrow Avail') + ' (' + fmtNum(shown.length) + ')'), infoBtn(availInfo)));
+  if (!S.loaded) { box.append(h('div', { class: 'wait' }, t('Loading…'))); return; }
+  if (!shown.length) { box.append(h('div', { class: 'empty' }, h('b', {}, t(q ? 'Nothing found' : 'No items to show')), t(q ? 'Try another word.' : 'Items appear here after a counting or transfer record.'))); return; }
+  const list = h('div', { class: 'rows' });
+  shown.forEach(r => list.append(h('button', { class: 'row', type: 'button', 'aria-current': String(U.sel === r.code), onclick: () => openDetail(r) },
+    h('div', { class: 'nm' }, h('b', {}, r.name), h('small', {}, [r.size, r.loc].filter(Boolean).join(' · '))), h('span', { class: 'yn ' + (isTrue(r.avail) ? 'y' : 'n') }, isTrue(r.avail) ? 'Y' : 'N'))));
+  box.append(list);
+}
+function availInfo() {
+  const n = availRows().length, m = S.rows.length;
+  infoSheet(t('CTGrow Avail'), [
+    t('Shows items that have a CT - ITEM CODE and a CTGrow OH Qty above 0.'),
+    S.hbOnly ? t('HB Only is ON: only items marked HB are shown.') : t('HB Only is OFF: all items are shown.'),
+    t('Sorted by size, A to Z. Y = available, N = not available.'),
+    t('Showing') + ' ' + fmtNum(n) + ' ' + t('of') + ' ' + fmtNum(m) + ' ' + t('rows in the Avail tab.'),
+    t('To make an item show up, submit a counting or transfer record.')]);
+}
+function openDetail(r) { U.sel = r.code; if (!wide()) $('#main').classList.add('phone-detail'); renderList(); renderDetail(); $('#detailpane').scrollTop = 0; }
+function closeDetail() { U.sel = null; $('#main').classList.remove('phone-detail'); renderList(); renderDetail(); }
+const selRow = () => S.rows.find(r => r.code === U.sel);
+
+function stepper(value, onSet, label) {
+  const inp = h('input', { type: 'number', inputmode: 'decimal', step: '1', 'aria-label': label });
+  inp.value = value === '' || value == null ? '' : String(value);
+  const commit = () => { const raw = inp.value.trim(); const v = raw === '' ? '' : Number(raw); if (v !== '' && !isFinite(v)) { inp.value = value; return; } if (v !== value) onSet(v); };
+  const bump = d => { inp.value = String((inp.value === '' ? 0 : Number(inp.value)) + d); commit(); };
+  inp.addEventListener('change', commit);
+  return h('div', { class: 'stepper' }, h('button', { type: 'button', 'aria-label': 'Less', onclick: () => bump(-1) }, '−'), inp, h('button', { type: 'button', 'aria-label': 'More', onclick: () => bump(1) }, '+'));
+}
+const toggle = (on, label, onSet) => { const b = h('button', { class: 'sw', type: 'button', role: 'switch', 'aria-checked': String(!!on), 'aria-label': label, onclick: () => { const v = b.getAttribute('aria-checked') !== 'true'; b.setAttribute('aria-checked', String(v)); onSet(v); } }); return b; };
+const fld = (label, ctl) => h('div', { class: 'fld' }, h('div', { class: 'lbl' }, t(label)), ctl);
+const ro = (label, v, fmt) => (v === '' || v == null ? null : fld(label, h('div', { class: 'ro' }, fmt ? fmt(v) : String(v))));
+const money = v => (typeof v === 'number' ? '$' + v.toFixed(2) : String(v));
+const pct = v => (typeof v === 'number' ? (Math.abs(v) <= 1.5 ? Math.round(v * 1000) / 10 + '%' : fmtNum(v)) : String(v));
+const edTime = s => { const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(s || ''); return m ? Number(m[2]) + '/' + Number(m[3]) + '/' + m[1] + ' ' + m[4] + ':' + m[5] : ''; };
+
+function renderDetail() {
+  const pane = $('#detailpane'); pane.textContent = '';
+  const main = $('#main'), on = U.tab === 'avail';
+  main.classList.toggle('two', on && wide());
+  if (!on) return;
+  const r = selRow();
+  if (!r) { if (wide()) pane.append(h('div', { class: 'empty' }, h('b', {}, t('Select an item')), t('Tap an item in the list to edit it.'))); main.classList.remove('phone-detail'); return; }
+  pane.append(h('div', { class: 'dhead' }, h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Back', onclick: closeDetail }, svg(ICON.back)), h('h2', {}, r.name)));
+  const body = h('div', { class: 'dbody' });
+  body.append(h('div', { class: 'dtitle' }, r.name), fld('Location', textInput(r.loc, v => editRow(r, { loc: v }), 'Location')),
+    fld('AVAILABLE', toggle(isTrue(r.avail), t('AVAILABLE'), v => editRow(r, { avail: v }))),
+    fld('FUTURE AVAIL', toggle(isTrue(r.future), t('FUTURE AVAIL'), v => editRow(r, { future: v }))),
+    fld('CTGrow avail qty', stepper(r.qty, v => editRow(r, { qty: v }), t('CTGrow avail qty'))),
+    fld('2wks+ avail', stepper(r.fqty, v => editRow(r, { fqty: v }), t('2wks+ avail'))),
+    fld('Crop Notes/Future', textInput(r.notes, v => editRow(r, { notes: v }), 'Crop Notes/Future')),
+    fld('back in stock', textInput(r.backIn, v => editRow(r, { backIn: v }), 'back in stock')),
+    fld('CTGrow OH Qty', h('div', { class: 'ro' }, fmtNum(r.oh))),
+    fld('Watch', toggle(isTrue(r.watch), t('Watch'), v => editRow(r, { watch: v }))),
+    h('div', { class: 'rotag' }, t('Read only')),
+    ro('CT - ITEM CODE', r.code), ro('CT price', r.ctPrice, money), ro('CT QTY AVAIL', r.ctAvail, fmtNum), ro('Barcode', r.barcode));
+  if (r.edited) body.append(h('p', { class: 'hintline', style: 'margin:14px 4px' }, t('Last edited in App') + ': ' + edTime(r.edited)));
+  pane.append(body);
+}
+function textInput(value, onSet, label) {
+  const i = h('input', { type: 'text', value: value == null ? '' : String(value), maxlength: '500', 'aria-label': label, autocomplete: 'off' });
+  i.addEventListener('change', () => { if (i.value !== String(value == null ? '' : value)) onSet(i.value.trim()); });
+  return i;
+}
+
+// ---------------- Counting / Transfer forms ----------------
+const lastLoc = kind => (S.cat && S.cat.lastLoc && S.cat.lastLoc[kind]) || '';
+function newForm(kind) { return { upc: '', plant: '', qty: '', loc: lastLoc(kind), notes: '', date: ptToday() }; }
+function renderForm(box, kind) {
+  const F = U.forms[kind] || (U.forms[kind] = newForm(kind));
+  const cat = S.cat;
+  if (!cat) { box.append(h('div', { class: 'wait' }, t('Loading…'))); loadCatalog(); return; }
+  if (!F.loc) F.loc = lastLoc(kind);
+  const item = cat.items.find(i => i[0] === F.plant);
+  const form = h('form', { class: 'form', autocomplete: 'off' });
+  form.addEventListener('submit', e => { e.preventDefault(); save(); });
+  // scan UPC
+  const upc = h('input', { type: 'number', inputmode: 'numeric', 'aria-label': kind === 'count' ? 'Escanear UPC / Scan UPC' : 'Scan UPC', value: F.upc });
+  const upcPlants = () => (F.upc ? cat.items.filter(i => String(i[3]) === String(F.upc)) : []);
+  const useUpc = () => { const m = upcPlants(); if (m.length === 1) F.plant = m[0][0]; redraw(); };
+  upc.addEventListener('change', () => { F.upc = upc.value.trim(); useUpc(); });
+  form.append(h('div', { class: 'f' }, h('label', {}, t('Scan UPC')), h('div', { class: 'upc' }, upc, h('button', { class: 'btn', type: 'button', 'aria-label': 'Scan UPC', onclick: () => scan(v => { F.upc = v; useUpc(); }) }, svg(ICON.scan)))));
+  // plant
+  form.append(h('div', { class: 'f' }, h('label', {}, t('Choose Plant'), ' ', h('span', { class: 'req' }, '*')),
+    h('button', { class: 'pick', type: 'button', onclick: () => {
+      const m = upcPlants(), opts = (m.length ? m : cat.items.slice().sort((a, b) => (a[0] < b[0] ? -1 : 1))).map(i => i[0]);
+      pickList({ title: t('Choose Plant'), options: opts, value: F.plant, search: true, onPick: v => { F.plant = v; redraw(); } });
+    } }, h('span', { class: F.plant ? '' : 'ph' }, F.plant || t('Choose Plant')), svg(ICON.chev).cloneNode(true))));
+  if (item && item[1]) {
+    form.append(h('div', { class: 'f' }, h('label', {}, t(kind === 'count' ? 'cantidad / Qty' : 'Qty'), ' ', h('span', { class: 'req' }, '*')),
+      qtyInput(F)));
+  } else if (F.plant) form.append(h('p', { class: 'hintline' }, t('This plant has no item code yet.')));
+  // location
+  form.append(h('div', { class: 'f' }, h('label', {}, t('Location'), ' ', h('span', { class: 'req' }, '*')),
+    h('button', { class: 'pick', type: 'button', onclick: () => pickList({ title: t('Location'), options: cat.locs, value: F.loc, onPick: v => { F.loc = v; redraw(); } }) }, h('span', { class: F.loc ? '' : 'ph' }, F.loc || t('Location')), svg(ICON.chev))));
+  const notes = h('textarea', { 'aria-label': 'Notes', maxlength: '500' }); notes.value = F.notes; notes.addEventListener('input', () => { F.notes = notes.value; });
+  form.append(h('div', { class: 'f' }, h('label', {}, t('Notas / Notes')), notes));
+  if (kind === 'count') {
+    const d = h('input', { type: 'date', 'aria-label': 'Date', value: F.date }); d.addEventListener('change', () => { F.date = d.value || ptToday(); });
+    form.append(h('div', { class: 'f' }, h('label', {}, t('Date'), ' ', h('span', { class: 'req' }, '*')), d));
+  }
+  if (item) form.append(h('div', { class: 'ro-box' }, h('span', {}, t('Current Qty On Hand')), h('b', {}, fmtNum(item[4]))), h('div', { class: 'ro-box' }, h('span', {}, t('Avail Qty')), h('b', {}, fmtNum(item[5]))));
+  const ok = () => item && item[1] && F.qty !== '' && isFinite(Number(F.qty)) && F.loc && (kind !== 'count' || F.date);
+  const btn = h('button', { class: 'btn primary', type: 'submit' }, t('Save'));
+  btn.disabled = !ok();
+  form.append(h('div', { class: 'actions' }, h('button', { class: 'btn', type: 'button', onclick: () => { U.forms[kind] = newForm(kind); redraw(); } }, t('Clear')), btn));
+  function redraw() { box.textContent = ''; renderForm(box, kind); }
+  function save() {
+    if (!ok()) { toast('Fill in the plant, quantity and location.'); return; }
+    const rec = { upc: F.upc ? Number(F.upc) : '', plant: F.plant, qty: Number(F.qty), loc: F.loc, notes: F.notes };
+    if (kind === 'count') rec.date = mdy(F.date);
+    addRecord(kind, rec);
+    const code = item[1]; U.forms[kind] = { ...newForm(kind), loc: F.loc };
+    toast(kind === 'count' ? 'Counting saved.' : 'Transfer saved.');
+    if (kind === 'count') { // like AppSheet: after saving, open the item in Avail CTGrow
+      const row = S.rows.find(r => r.code === code);
+      if (row) { U.sel = row.code; go('avail', true); if (!wide()) $('#main').classList.add('phone-detail'); renderDetail(); return; }
+      toast('Saved. This item is not in the Avail tab yet.');
+    }
+    redraw();
+  }
+  box.append(form);
+}
+function qtyInput(F) {
+  const q = h('input', { type: 'number', inputmode: 'decimal', step: 'any', 'aria-label': 'Qty', value: F.qty });
+  q.addEventListener('input', () => { F.qty = q.value.trim(); const b = $('#scroll form button[type=submit]'); if (b) b.disabled = !(F.qty !== '' && isFinite(Number(F.qty)) && F.loc && F.plant); });
+  return q;
+}
+
+// ---------------- Notes ----------------
+function renderNotes(box) {
+  box.append(h('div', { class: 'sect' }, h('span', { class: 'grow' }, t('CTGrow App Notes')), infoBtn(() => infoSheet(t('CTGrow App Notes'), [t('Notes for the CT Grow team. Tap a note to change or delete it.'), t('Showing') + ' ' + fmtNum(S.notes.length) + ' ' + t('notes.')])),
+    h('button', { class: 'btn sm primary', type: 'button', onclick: () => noteSheet(null) }, svg(ICON.plus).cloneNode(true), t('Add'))));
+  if (!S.loaded) { box.append(h('div', { class: 'wait' }, t('Loading…'))); return; }
+  if (!S.notes.length) { box.append(h('div', { class: 'empty' }, h('b', {}, t('No notes yet')))); return; }
+  const list = h('div', { class: 'rows' });
+  S.notes.forEach(n => list.append(h('button', { class: 'row', type: 'button', onclick: () => n.pending ? toast('Saving…') : noteSheet(n), style: 'align-items:flex-start' }, h('div', { class: 'nm' }, h('span', { style: 'white-space:pre-wrap;overflow-wrap:anywhere' }, n.text)))));
+  box.append(list);
+}
+function noteSheet(n) {
+  const ta = h('textarea', { maxlength: '2000', style: 'min-height:140px', 'aria-label': 'Note' }); ta.value = n ? n.text : '';
+  const close = sheetOpen(t(n ? 'Edit note' : 'New note'), h('div', { class: 'body' }, ta), h('footer', {},
+    n ? h('button', { class: 'btn danger', type: 'button', onclick: () => { close(); confirmBox(t('Delete this note?'), t('This cannot be undone.'), 'Delete', true, () => noteDel(n)); } }, t('Delete')) : null,
+    h('button', { class: 'btn primary', type: 'button', onclick: () => { const v = ta.value.trim(); if (!v) return; close(); if (n) { if (v !== n.text) noteEdit(n, v); } else noteAdd(v); } }, t('Save'))));
+  ta.focus();
+}
+
+// ---------------- Audit ----------------
+function renderAudit(box) {
+  const all = auditRows(), total = baseRows().length, q = norm(U.q), rows = all.filter(x => match(x.r, q));
+  box.append(h('div', { class: 'sect' }, h('span', { class: 'grow' }, t('Not counted in') + ' ' + S.auditDays + ' ' + t('days')), infoBtn(() => infoSheet(t('Audit'), [
+    t('Shows items in the Avail CTGrow list (item code and CTGrow OH Qty above 0) with no counting record in the last') + ' ' + S.auditDays + ' ' + t('days (Pacific time).'),
+    t('Oldest first. Items that were never counted come first.'), t('Tap an item to add a counting record.'),
+    t('The Avail list HB Only filter does not change this screen.'), t('Showing') + ' ' + fmtNum(all.length) + ' ' + t('of') + ' ' + fmtNum(total) + ' ' + t('items.')]))));
+  if (!S.loaded) { box.append(h('div', { class: 'wait' }, t('Loading…'))); return; }
+  box.append(h('div', { class: 'sumbar' }, h('div', { class: 'big' + (all.length ? '' : ' ok') }, fmtNum(all.length)), h('p', {}, all.length ? t('of') + ' ' + fmtNum(total) + ' ' + t('items were not counted in the last') + ' ' + S.auditDays + ' ' + t('days.') : t('All items were counted recently.'))));
+  if (!rows.length) { box.append(h('div', { class: 'empty' }, h('b', {}, t(q ? 'Nothing found' : 'Nothing to count')))); return; }
+  const list = h('div', { class: 'rows', style: 'margin-top:12px' });
+  rows.forEach(x => list.append(h('button', { class: 'row', type: 'button', onclick: () => countItem(x.r) },
+    h('div', { class: 'nm' }, h('b', {}, x.r.name), h('small', {}, [x.r.size, x.r.loc].filter(Boolean).join(' · '))),
+    h('span', { class: 'age' + (x.d === null ? ' never' : '') }, x.d === null ? t('Never') : x.d + ' ' + t('days')))));
+  box.append(list);
+}
+async function countItem(r) {
+  await loadCatalog();
+  U.forms.count = { ...newForm('count'), plant: S.cat && S.cat.items.some(i => i[0] === r.name) ? r.name : '' };
+  if (!U.forms.count.plant) toast('Choose the plant for this item.');
+  go('count');
+}
+
+
+// ---------------- feedback popup (anonymous, about once a month) ----------------
+const FB = { MIN_DAYS: 3, COOLDOWN_DAYS: 30, SNOOZE_DAYS: 7, MAX_DISMISS: 2, DELAY_MS: 20000, QUIET_MS: 7000, MAX_PHOTOS: 3, EDGE: 1400, QUALITY: 0.78 };
+const FBK = { last: 'cgi_fbLast', snooze: 'cgi_fbSnooze', dismiss: 'cgi_fbDismiss', month: 'cgi_fbMonth', days: 'cgi_daysUsed' };
+const lsGet = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
+const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* ignore */ } };
+const startMs = Date.now(); let lastTouch = Date.now(), fbShown = false, fbOpen = false;
+['pointerdown', 'keydown', 'input'].forEach(ev => addEventListener(ev, () => { lastTouch = Date.now(); }, true));
+function fbNoteDay() { const d = ptToday(), days = (lsGet(FBK.days) || '').split(',').filter(Boolean); if (!days.includes(d)) { days.push(d); lsSet(FBK.days, days.slice(-60).join(',')); } }
+function fbDue() {
+  if (fbShown || fbOpen || !S.user || $('#app').hidden || !$('#overlay').hidden) return false;
+  if (Date.now() - startMs < FB.DELAY_MS || Date.now() - lastTouch < FB.QUIET_MS || S.status === 'saving') return false;
+  if ((lsGet(FBK.days) || '').split(',').filter(Boolean).length < FB.MIN_DAYS) return false;
+  const month = ptToday().slice(0, 7), now = Date.now();
+  if (lsGet(FBK.month) === month && Number(lsGet(FBK.dismiss) || 0) >= FB.MAX_DISMISS) return false;
+  if (now < Number(lsGet(FBK.snooze) || 0)) return false;
+  if (now - Number(lsGet(FBK.last) || 0) < FB.COOLDOWN_DAYS * 864e5) return false;
+  return !['INPUT', 'TEXTAREA'].includes(document.activeElement && document.activeElement.tagName);
+}
+const SCALE = ['Strongly disagree', 'Disagree', 'Neutral', 'Agree', 'Strongly agree'];
+function fbCompress(file) {
+  return new Promise((ok, no) => {
+    const img = new Image(), url = URL.createObjectURL(file);
+    img.onload = () => { const k = Math.min(1, FB.EDGE / Math.max(img.width, img.height)), c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url); ok(c.toDataURL('image/jpeg', FB.QUALITY).split(',')[1]); };
+    img.onerror = () => { URL.revokeObjectURL(url); no(new Error('bad image')); }; img.src = url;
+  });
+}
+export function showFeedback(auto) {
+  if (fbOpen) return; fbOpen = true; if (auto) fbShown = true;
+  const A = { q1: 0, q2: 0, q3: '', photos: [] }; let step = 0, sending = false;
+  const body = h('div', { class: 'body' }), foot = h('footer', {});
+  const file = h('input', { type: 'file', accept: 'image/*', multiple: '', hidden: '' }); document.body.append(file);
+  const addFiles = async files => {
+    for (const f of files) { if (!/^image\//.test(f.type)) continue; if (A.photos.length >= FB.MAX_PHOTOS) { toast('Maximum 3 photos.'); break; } try { A.photos.push(await fbCompress(f)); } catch (e) { toast('This image could not be read.'); } }
+    if (step < 2) step = 2; draw();
+  };
+  file.addEventListener('change', () => { addFiles([...file.files]); file.value = ''; });
+  const onPaste = e => { const fs = [...(e.clipboardData && e.clipboardData.files || [])].filter(f => /^image\//.test(f.type)); if (fs.length) { e.preventDefault(); addFiles(fs); } };
+  document.addEventListener('paste', onPaste);
+  const ov = $('#overlay'); const onDrop = e => { if (e.dataTransfer && e.dataTransfer.files.length) { e.preventDefault(); addFiles([...e.dataTransfer.files]); } };
+  ov.addEventListener('dragover', e => e.preventDefault()); ov.addEventListener('drop', onDrop);
+  const finish = () => { fbOpen = false; document.removeEventListener('paste', onPaste); ov.removeEventListener('drop', onDrop); file.remove(); };
+  const close = sheetOpen(t('Give feedback'), h('div', { style: 'display:flex;flex-direction:column;min-height:0' }, body, foot));
+  const dismiss = () => { if (auto) { const m = ptToday().slice(0, 7); if (lsGet(FBK.month) !== m) { lsSet(FBK.month, m); lsSet(FBK.dismiss, '0'); } lsSet(FBK.dismiss, String(Number(lsGet(FBK.dismiss) || 0) + 1)); lsSet(FBK.snooze, String(Date.now() + FB.SNOOZE_DAYS * 864e5)); } close(); finish(); };
+  document.querySelector('.sheet header .icon-btn').onclick = dismiss; ov.onclick = e => { if (e.target === ov) dismiss(); };
+  const photoBtn = compact => h('button', { class: compact ? 'btn sm' : 'btn', type: 'button', style: compact ? '' : 'width:100%;border-style:dashed;min-height:64px', onclick: () => file.click() }, '📷 ' + t('Add photo or screenshot'));
+  function scale(label, key) {
+    return h('div', {}, h('p', { style: 'font-weight:700;color:var(--ink);font-size:18px' }, t(label)), h('div', { class: 'optlist' }, SCALE.map((s, i) => h('button', { class: 'opt', type: 'button', role: 'radio', 'aria-checked': String(A[key] === i + 1), onclick: () => { A[key] = i + 1; step = key === 'q1' ? 1 : 2; draw(); } }, h('i', {}), h('span', {}, (i + 1) + ' – ' + t(s))))));
+  }
+  function draw() {
+    body.textContent = ''; foot.textContent = '';
+    if (step === 0) body.append(scale('The app is easy to use.', 'q1'), h('div', { style: 'margin-top:8px' }, photoBtn(true)));
+    else if (step === 1) body.append(scale('The app helps me do my work.', 'q2'), h('div', { style: 'margin-top:8px' }, photoBtn(true)));
+    else {
+      const ta = h('textarea', { maxlength: '500', 'aria-label': 'Note', style: 'min-height:110px' }); ta.value = A.q3; ta.addEventListener('input', () => { A.q3 = ta.value; });
+      body.append(h('p', { style: 'font-weight:700;color:var(--ink);font-size:18px' }, t('Anything else? (optional)')), h('p', { class: 'hintline' }, t('Please do not write names.')), ta, h('div', { style: 'margin-top:10px' }, photoBtn(false)),
+        h('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;margin-top:10px' }, A.photos.map((p, i) => h('div', { style: 'position:relative' }, h('img', { src: 'data:image/jpeg;base64,' + p, alt: '', style: 'width:84px;height:84px;object-fit:cover;border-radius:10px;border:1px solid var(--line)' }),
+          h('button', { type: 'button', class: 'icon-btn sm', 'aria-label': 'Remove photo', style: 'position:absolute;top:-8px;right:-8px;background:var(--surface);border:1px solid var(--line);min-width:30px;min-height:30px', onclick: () => { A.photos.splice(i, 1); draw(); } }, '✕')))),
+        wide() ? h('p', { class: 'hintline' }, t('You can also paste or drop a screenshot here.')) : null);
+    }
+    foot.append(step < 2 ? h('button', { class: 'btn', type: 'button', onclick: () => { step++; draw(); } }, t('Skip')) : null,
+      step === 2 ? h('button', { class: 'btn primary', type: 'button', onclick: send }, t('Send')) : null);
+  }
+  async function send() {
+    if (sending) return;
+    if (!A.q1 && !A.q2 && !A.q3.trim() && !A.photos.length) { toast('Please answer at least one question.'); return; }
+    sending = true;
+    try {
+      const r = await api.call('feedback', { q1: A.q1 || '', q2: A.q2 || '', q3: A.q3, photos: A.photos, lang: getLang() }, S.token);
+      if (r.error) throw new Error(r.error);
+      lsSet(FBK.last, String(Date.now())); close(); finish(); toast('Thank you for your feedback!');
+    } catch (e) { sending = false; toast('Could not send. Your answer is kept, try again.'); }
+  }
+  draw();
+}
+
+// ---------------- rendering ----------------
+function renderList() {
+  const box = $('#scroll'); box.textContent = '';
+  const sb = $('#searchbar'); sb.hidden = !(U.tab === 'avail' || U.tab === 'audit') || (!U.q && sb.dataset.open !== '1');
+  $('#searchBtn').hidden = !(U.tab === 'avail' || U.tab === 'audit');
+  if (U.tab === 'avail') renderAvail(box); else if (U.tab === 'audit') renderAudit(box); else if (U.tab === 'notes') renderNotes(box); else renderForm(box, U.tab);
+  $('#title').textContent = U.tab === 'avail' ? t('Avail') : t(TABS.find(x => x[0] === U.tab)[1]);
+}
+function renderAll() { renderWho(); renderTabs(); renderList(); renderDetail(); renderPill(); }
+
+// ---------------- menu / theme ----------------
+const THEME_NAME = { auto: 'Automatic', light: 'Light', dark: 'Dark' };
+const getTheme = () => { try { const v = localStorage.getItem('cgi_theme'); return v === 'light' || v === 'dark' ? v : 'auto'; } catch (e) { return 'auto'; } };
+const nextTheme = () => ({ auto: 'light', light: 'dark', dark: 'auto' }[getTheme()]);
+function setTheme(v) {
+  try { if (v === 'auto') localStorage.removeItem('cgi_theme'); else localStorage.setItem('cgi_theme', v); } catch (e) { /* ignore */ }
+  if (v === 'auto') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = v;
+  toast(t('Theme') + ': ' + t(THEME_NAME[v]));
+}
+export function openMenu() {
+  const m = $('#menu'); m.textContent = '';
+  m.append(h('div', { class: 'info' }, t('Signed in as') + ' ' + (S.user ? S.user.name : '')));
+  if (S.user && S.user.email) m.append(h('div', { class: 'info' }, S.user.email));
+  if (S.lastErr) m.append(h('div', { class: 'errl' }, S.lastErr));
+  m.append(
+    h('button', { type: 'button', onclick: () => { m.hidden = true; setTheme(nextTheme()); } }, t('Theme') + ': ' + t(THEME_NAME[getTheme()]) + ' → ' + t(THEME_NAME[nextTheme()])),
+    h('button', { type: 'button', onclick: () => { m.hidden = true; applyLang(getLang() === 'es' ? 'en' : 'es'); } }, t('Language') + ': ' + (getLang() === 'es' ? 'Español → English' : 'English → Español')),
+    h('button', { type: 'button', onclick: () => { m.hidden = true; showFeedback(false); } }, t('Give feedback')),
+    h('a', { href: 'https://cascadetropicals.github.io/ctg-dash-app/' }, t('Open CTG Dash')),
+    h('button', { type: 'button', onclick: () => { m.hidden = true; refreshNow(); } }, t('Refresh now')),
+    h('button', { type: 'button', onclick: () => { m.hidden = true; logout(); } }, t('Switch user')));
+  m.hidden = false;
+  setTimeout(() => document.addEventListener('click', function f(e) { if (!m.contains(e.target)) m.hidden = true; document.removeEventListener('click', f); }, { once: true }), 0);
+}
+export function translateStatic() {
+  document.documentElement.lang = getLang();
+  document.querySelectorAll('[data-t]').forEach(e => { e.textContent = t(e.dataset.t); });
+  document.querySelectorAll('[data-tp]').forEach(e => e.setAttribute('placeholder', t(e.dataset.tp)));
+  document.querySelectorAll('[data-ta]').forEach(e => e.setAttribute('aria-label', t(e.dataset.ta)));
+  document.querySelectorAll('[data-lang]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.lang === getLang())));
+}
+export function applyLang(l) { setLang(l); translateStatic(); if (S.user && !$('#app').hidden) renderAll(); }
+
+let raf = 0;
+export function mount() {
+  $('#searchBtn').addEventListener('click', () => { const sb = $('#searchbar'); sb.dataset.open = sb.hidden ? '1' : '0'; sb.hidden = !sb.hidden; if (!sb.hidden) $('#search').focus(); });
+  $('#search').addEventListener('input', e => { U.q = e.target.value; renderList(); });
+  $('#clearSearch').addEventListener('click', () => { U.q = ''; $('#search').value = ''; renderList(); });
+  $('#syncBtn').addEventListener('click', () => { $('#syncBtn').classList.add('spin'); refreshNow().finally(() => $('#syncBtn').classList.remove('spin')); });
+  $('#pill').addEventListener('click', () => refreshNow());
+  $('#userBtn').addEventListener('click', e => { e.stopPropagation(); openMenu(); });
+  addEventListener('resize', () => { if (wide()) $('#main').classList.remove('phone-detail'); renderDetail(); });
+  subscribe((what, x) => {
+    if (what === 'status') return renderPill();
+    if (what === 'rejected') toast(x);
+    if (what === 'catalog' && (U.tab === 'count' || U.tab === 'transfer') && !$('#scroll form')) return renderList();
+    if (what === 'catalog') return;
+    cancelAnimationFrame(raf);
+    raf = requestAnimationFrame(() => {
+      renderWho(); renderTabs(); renderPill();
+      if (U.tab === 'count' || U.tab === 'transfer') return; // never wipe a form while someone types
+      const top = $('#scroll').scrollTop; renderList(); $('#scroll').scrollTop = top;
+      const keep = document.activeElement && document.activeElement.closest && document.activeElement.closest('#detailpane');
+      if (!keep) renderDetail();
+    });
+  });
+  renderAll();
+  fbNoteDay(); setInterval(() => { if (fbDue()) showFeedback(true); }, 5000);
+}
+export const refreshUI = () => renderAll();
