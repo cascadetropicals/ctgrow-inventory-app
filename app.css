@@ -221,3 +221,5 @@ button{cursor:pointer}
 #toast.act{pointer-events:auto;display:flex;align-items:center;justify-content:space-between;gap:14px;width:min(92vw,520px);text-align:left}
 #toast.act span{flex:1;min-width:0;overflow-wrap:anywhere}
 #toast .tundo{min-height:40px;padding:0 12px;border:1.5px solid currentColor;border-radius:10px;background:transparent;color:inherit;font-weight:800}
+@media (min-width:900px){.rows.q{max-width:640px;margin-left:12px;margin-right:0}.chips{max-width:640px}}
+.fld .qwrap{justify-self:end}

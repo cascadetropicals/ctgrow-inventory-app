@@ -192,6 +192,15 @@ function openDetail(r) { U.sel = r.code; if (!wide()) $('#main').classList.add('
 function closeDetail() { U.sel = null; $('#main').classList.remove('phone-detail'); renderList(); renderDetail(); }
 const selRow = () => S.rows.find(r => r.code === U.sel);
 
+// CTGrow OH Qty is editable here too: same as the Quick count box (saves a counting record when you tap out or press Enter).
+function ohBox(r) {
+  const inp = h('input', { class: 'qin', type: 'number', inputmode: 'numeric', min: '0', step: '1', autocomplete: 'off', 'aria-label': t('CTGrow OH Qty'), value: ohStr(r.oh) });
+  const wrap = h('span', { class: 'qwrap' }, inp, h('span', { class: 'qok', 'aria-hidden': 'true' }, svg(ICON.check)));
+  inp.addEventListener('focus', () => inp.select());
+  inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); inp.blur(); } });
+  inp.addEventListener('blur', () => quickCommit(r.code, inp, wrap));
+  return wrap;
+}
 function stepper(value, onSet, label) {
   const inp = h('input', { type: 'number', inputmode: 'decimal', step: '1', 'aria-label': label });
   inp.value = value === '' || value == null ? '' : String(value);
@@ -223,7 +232,7 @@ function renderDetail() {
     fld('2wks+ avail', stepper(r.fqty, v => editRow(r, { fqty: v }), t('2wks+ avail'))),
     fld('Crop Notes/Future', textInput(r.notes, v => editRow(r, { notes: v }), 'Crop Notes/Future')),
     fld('back in stock', textInput(r.backIn, v => editRow(r, { backIn: v }), 'back in stock')),
-    fld('CTGrow OH Qty', h('div', { class: 'ro' }, fmtNum(r.oh))),
+    fld('CTGrow OH Qty', ohBox(r)),
     fld('Watch', toggle(isTrue(r.watch), t('Watch'), v => editRow(r, { watch: v }))),
     h('div', { class: 'rotag' }, t('Read only')),
     ro('CT - ITEM CODE', r.code), ro('CT price', r.ctPrice, money), ro('CT QTY AVAIL', r.ctAvail, fmtNum), ro('Barcode', r.barcode));
@@ -348,7 +357,7 @@ function renderQuick(box) {
   box.append(chips);
   if (!S.loaded) { box.append(h('div', { class: 'wait' }, t('Loading…'))); return; }
   if (!rows.length) { box.append(h('div', { class: 'empty' }, h('b', {}, t(U.q ? 'Nothing found' : 'No items match these filters.')))); return; }
-  const list = h('div', { class: 'rows' });
+  const list = h('div', { class: 'rows q' });
   rows.forEach(r => {
     const inp = h('input', { class: 'qin', type: 'number', inputmode: 'numeric', min: '0', step: '1', autocomplete: 'off', 'aria-label': r.name + ' – ' + t('Qty on hand'), value: ohStr(r.oh) });
     const wrap = h('span', { class: 'qwrap' }, inp, h('span', { class: 'qok', 'aria-hidden': 'true' }, svg(ICON.check)));
