@@ -1,5 +1,5 @@
-// Screens: Counting, Transfer, Avail CTGrow (list + detail), Notes, Audit. Plain DOM, no framework.
-import { S, subscribe, editRow, setHb, addItem, skipItem, addRecord, noteAdd, noteEdit, noteDel, loadCatalog, refreshNow, logout } from './store.js';
+// Screens: Counting, Quick count, Transfer, Avail CTGrow (list + detail), Notes, Audit. Plain DOM, no framework.
+import { S, subscribe, editRow, setHb, addItem, skipItem, addRecord, quickCount, undoQuick, noteAdd, noteEdit, noteDel, loadCatalog, refreshNow, logout } from './store.js';
 import { fmtNum, norm } from './format.js';
 import { t, getLang, setLang } from './i18n.js';
 import * as api from './api.js';
@@ -25,12 +25,12 @@ const ICON = {
   notes: '<path d="M5 4h14v16H5z"/><path d="M8 9h8M8 13h8M8 17h5"/>',
   audit: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   scan: '<path d="M4 8V5h3M20 8V5h-3M4 16v3h3M20 16v3h-3M7 12h10"/>',
-  back: '<path d="M15 5l-7 7 7 7"/>', check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>', chev: '<path d="M9 5l7 7-7 7"/>', plus: '<path d="M12 5v14M5 12h14"/>'
+  back: '<path d="M15 5l-7 7 7 7"/>', check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>', chev: '<path d="M9 5l7 7-7 7"/>', plus: '<path d="M12 5v14M5 12h14"/>', quick: '<path d="M10 6h10M10 12h10M10 18h10"/><path d="M3.5 6.5l1.3 1.3L7 5.5M3.5 12.5l1.3 1.3L7 11.5M3.5 18.5l1.3 1.3L7 17.5"/>'
 };
-const TABS = [['count', 'Counting', ICON.count], ['transfer', 'Transfer', ICON.transfer], ['avail', 'Avail CTGrow', ICON.avail], ['notes', 'Notes', ICON.notes], ['audit', 'Audit', ICON.audit]];
+const TABS = [['count', 'Counting', ICON.count], ['quick', 'Quick count', ICON.quick], ['transfer', 'Transfer', ICON.transfer], ['avail', 'Avail CTGrow', ICON.avail], ['notes', 'Notes', ICON.notes], ['audit', 'Audit', ICON.audit]];
 
 // ---------------- state ----------------
-const U = { tab: 'count', sel: null, q: '', forms: { count: null, transfer: null } };
+const U = { tab: 'count', sel: null, q: '', forms: { count: null, transfer: null }, qf: { audit: false, hb: false, avail: false, zero: false }, qDirty: false };
 try { const v = JSON.parse(localStorage.getItem('cgi_ui') || '{}'); if (TABS.some(x => x[0] === v.tab)) U.tab = v.tab; } catch (e) { /* ignore */ }
 const saveUi = () => { try { localStorage.setItem('cgi_ui', JSON.stringify({ tab: U.tab })); } catch (e) { /* ignore */ } };
 const wide = () => matchMedia('(min-width:900px)').matches;
@@ -73,7 +73,12 @@ function sheetOpen(title, body, footer) {
 }
 export function toast(msg) {
   let el = $('#toast'); if (!el) { el = h('div', { id: 'toast', role: 'status' }); document.body.append(el); }
-  el.textContent = t(msg); el.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), 4500);
+  el.textContent = t(msg); el.classList.remove('act'); el.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), 4500);
+}
+function toastUndo(msg, onUndo) {
+  let el = $('#toast'); if (!el) { el = h('div', { id: 'toast', role: 'status' }); document.body.append(el); }
+  el.textContent = ''; el.append(h('span', {}, msg), h('button', { class: 'tundo', type: 'button', onclick: () => { el.classList.remove('on', 'act'); onUndo(); } }, t('Undo')));
+  el.classList.add('on', 'act'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on', 'act'), 7000);
 }
 function infoSheet(title, lines) {
   sheetOpen(title, h('div', { class: 'body' }, lines.map(l => h('p', {}, l))));
@@ -295,6 +300,70 @@ function qtyInput(F) {
   return q;
 }
 
+// ---------------- Quick count ----------------
+// One number box per item with the current on-hand number. Change it, tap out (or Enter) and a counting record is saved.
+const ohStr = v => (typeof v === 'number' ? String(v) : '');
+const QF = [['audit', 'Not counted 35 days'], ['hb', 'HB'], ['avail', 'Available'], ['zero', 'On hand 0']];
+function quickRows() {
+  const f = U.qf, q = norm(U.q);
+  return S.rows.filter(r => r.code && (!f.audit || !r.lc || daysAgo(r.lc) > S.auditDays) && (!f.hb || isTrue(r.hb)) && (!f.avail || isTrue(r.avail)) && (!f.zero || !(r.oh > 0)) && match(r, q)).sort(bySize);
+}
+const inQuick = () => { const a = document.activeElement; return !!(a && a.classList && a.classList.contains('qin')); };
+function qAge(r) { const d = r.lc ? daysAgo(r.lc) : null; return d !== null && d <= S.auditDays ? null : h('span', { class: 'age' + (d === null ? ' never' : '') }, d === null ? t('Never') : d + ' ' + t('days')); }
+function quickInfo() {
+  infoSheet(t('Quick count'), [t('Type the number you counted. It saves by itself when you tap out of the box or press Enter.'),
+    t('Every save adds one counting record (same as the Counting tab) with your email and Pacific time. The location is the one of the latest counting record of this plant.'),
+    t('If you type the same number nothing is saved. To confirm an unchanged count use the Counting tab.'),
+    t('Shows all items of the Avail CTGrow tab, also those with 0 on hand. Filters at the top can be combined.'), t('Sorted by size, A to Z.'),
+    t('Showing') + ' ' + fmtNum(quickRows().length) + ' ' + t('of') + ' ' + fmtNum(S.rows.filter(r => r.code).length) + ' ' + t('items') + '.']);
+}
+function quickCommit(code, inp, wrap) {
+  const row = S.rows.find(x => x.code === code); if (!row) return;
+  const v = inp.value.trim();
+  if (v === '') { inp.value = ohStr(row.oh); return; }
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < 0) { toast('Enter a whole number, 0 or more.'); inp.value = ohStr(row.oh); return; }
+  if (typeof row.oh === 'number' && n === row.oh) { inp.value = String(n); return; }
+  const info = quickCount(row, n);
+  inp.value = String(n); wrap.classList.add('ok'); clearTimeout(wrap._t); wrap._t = setTimeout(() => wrap.classList.remove('ok'), 3000);
+  toastUndo(t('Saved:') + ' ' + row.name + ' → ' + n, () => { undoQuick(info); patchQuick(); toast('Undone.'); });
+}
+function patchQuick() {
+  document.querySelectorAll('#scroll .qrow').forEach(el => {
+    const row = S.rows.find(x => x.code === el.dataset.code); if (!row) return;
+    const inp = el.querySelector('.qin'); if (inp !== document.activeElement) inp.value = ohStr(row.oh);
+    const slot = el.querySelector('.qage'); if (slot) { slot.textContent = ''; const a = qAge(row); if (a) slot.append(a); }
+  });
+}
+function quickSameList() {
+  const want = quickRows().map(r => r.code).join('|'), have = [...document.querySelectorAll('#scroll .qrow')].map(e => e.dataset.code).join('|');
+  return want === have;
+}
+function renderQuick(box) {
+  const all = S.rows.filter(r => r.code), rows = quickRows(), on = QF.some(([k]) => U.qf[k]);
+  box.append(h('div', { class: 'sect' }, h('span', { class: 'grow' }, t('Quick count') + ' (' + fmtNum(rows.length) + ')'), infoBtn(quickInfo)));
+  const chips = h('div', { class: 'chips', role: 'group', 'aria-label': 'Filter' });
+  QF.forEach(([k, label]) => chips.append(h('button', { class: 'chip', type: 'button', 'aria-pressed': String(!!U.qf[k]), onclick: () => { U.qf[k] = !U.qf[k]; renderList(); $('#scroll').scrollTop = 0; } }, t(label).replace('35', String(S.auditDays)))));
+  if (on) chips.append(h('button', { class: 'chip clear', type: 'button', onclick: () => { QF.forEach(([k]) => { U.qf[k] = false; }); renderList(); } }, t('Clear filters')));
+  box.append(chips);
+  if (!S.loaded) { box.append(h('div', { class: 'wait' }, t('Loading…'))); return; }
+  if (!rows.length) { box.append(h('div', { class: 'empty' }, h('b', {}, t(U.q ? 'Nothing found' : 'No items match these filters.')))); return; }
+  const list = h('div', { class: 'rows' });
+  rows.forEach(r => {
+    const inp = h('input', { class: 'qin', type: 'number', inputmode: 'numeric', min: '0', step: '1', autocomplete: 'off', 'aria-label': r.name + ' – ' + t('Qty on hand'), value: ohStr(r.oh) });
+    const wrap = h('span', { class: 'qwrap' }, inp, h('span', { class: 'qok', 'aria-hidden': 'true' }, svg(ICON.check)));
+    inp.addEventListener('focus', () => inp.select());
+    inp.addEventListener('keydown', e => {
+      if (e.key !== 'Enter') return; e.preventDefault(); quickCommit(r.code, inp, wrap);
+      const all = [...document.querySelectorAll('#scroll .qin')], i = all.indexOf(inp); if (all[i + 1]) all[i + 1].focus(); else inp.blur();
+    });
+    inp.addEventListener('blur', () => quickCommit(r.code, inp, wrap));
+    const age = h('span', { class: 'qage' }); const a = qAge(r); if (a) age.append(a);
+    list.append(h('div', { class: 'row qrow', 'data-code': r.code }, h('div', { class: 'nm' }, h('b', {}, r.name), h('small', {}, [r.size, r.loc].filter(Boolean).join(' · '))), age, wrap));
+  });
+  box.append(list);
+}
+
 // ---------------- Notes ----------------
 function renderNotes(box) {
   box.append(h('div', { class: 'sect' }, h('span', { class: 'grow' }, t('CTGrow App Notes')), infoBtn(() => infoSheet(t('CTGrow App Notes'), [t('Notes for the CT Grow team. Tap a note to change or delete it.'), t('Showing') + ' ' + fmtNum(S.notes.length) + ' ' + t('notes.')])),
@@ -416,9 +485,10 @@ export function showFeedback(auto) {
 // ---------------- rendering ----------------
 function renderList() {
   const box = $('#scroll'); box.textContent = '';
-  const sb = $('#searchbar'); sb.hidden = !(U.tab === 'avail' || U.tab === 'audit') || (!U.q && sb.dataset.open !== '1');
-  $('#searchBtn').hidden = !(U.tab === 'avail' || U.tab === 'audit');
-  if (U.tab === 'avail') renderAvail(box); else if (U.tab === 'audit') renderAudit(box); else if (U.tab === 'notes') renderNotes(box); else renderForm(box, U.tab);
+  const sb = $('#searchbar'); const srch = U.tab === 'avail' || U.tab === 'audit' || U.tab === 'quick';
+  sb.hidden = !srch || (!U.q && sb.dataset.open !== '1');
+  $('#searchBtn').hidden = !srch;
+  if (U.tab === 'avail') renderAvail(box); else if (U.tab === 'audit') renderAudit(box); else if (U.tab === 'quick') renderQuick(box); else if (U.tab === 'notes') renderNotes(box); else renderForm(box, U.tab);
   $('#title').textContent = U.tab === 'avail' ? t('Avail') : t(TABS.find(x => x[0] === U.tab)[1]);
 }
 function renderAll() { renderWho(); renderTabs(); renderList(); renderDetail(); renderPill(); }
@@ -451,6 +521,10 @@ let raf = 0;
 export function mount() {
   $('#searchBtn').addEventListener('click', () => { const sb = $('#searchbar'); sb.dataset.open = sb.hidden ? '1' : '0'; sb.hidden = !sb.hidden; if (!sb.hidden) $('#search').focus(); });
   $('#search').addEventListener('input', e => { U.q = e.target.value; renderList(); });
+  $('#scroll').addEventListener('focusout', () => setTimeout(() => { // after leaving a number box, show the changes that waited (e.g. a row that no longer fits the filter)
+    if (U.tab !== 'quick' || !U.qDirty || inQuick()) return; U.qDirty = false;
+    if (!quickSameList()) { const top = $('#scroll').scrollTop; renderList(); $('#scroll').scrollTop = top; }
+  }, 250));
   $('#clearSearch').addEventListener('click', () => { U.q = ''; $('#search').value = ''; renderList(); });
   $('#syncBtn').addEventListener('click', () => { $('#syncBtn').classList.add('spin'); refreshNow().finally(() => $('#syncBtn').classList.remove('spin')); });
   $('#pill').addEventListener('click', () => refreshNow());
@@ -465,6 +539,12 @@ export function mount() {
     raf = requestAnimationFrame(() => {
       renderWho(); renderTabs(); renderPill();
       if (U.tab === 'count' || U.tab === 'transfer') return; // never wipe a form while someone types
+      if (U.tab === 'quick') { // never rebuild the list while a number box is in use; update the numbers in place
+        patchQuick();
+        if (quickSameList()) return;
+        if (inQuick()) { U.qDirty = true; return; }
+        const top = $('#scroll').scrollTop; renderList(); $('#scroll').scrollTop = top; return;
+      }
       const top = $('#scroll').scrollTop; renderList(); $('#scroll').scrollTop = top;
       const keep = document.activeElement && document.activeElement.closest && document.activeElement.closest('#detailpane');
       if (!keep) renderDetail();

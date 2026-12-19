@@ -29,7 +29,7 @@ export function handle(action, body) {
         let ok = true;
         if (op.t === 'avail') { const row = D.rows.find(x => x.r === op.r && x.fp === op.fp); if (row) Object.assign(row, op.patch, { edited: op.at }); else ok = false; }
         else if (op.t === 'setting') D.hbOnly = op.v === true;
-        else if (op.t === 'count') { const row = D.rows.find(x => x.code === op.code); if (row) { row.lc = op.at; row.oh = (Number(row.oh) || 0) + Number(op.qty); } }
+        else if (op.t === 'count') { const row = D.rows.find(x => x.code === op.code); if (row) { row.lc = op.at; row.oh = op.quick ? Number(op.qty) : (Number(row.oh) || 0) + Number(op.qty); } }
         else if (op.t === 'transfer') { const row = D.rows.find(x => x.code === op.code); if (row) row.oh = (Number(row.oh) || 0) + Number(op.qty); }
         else if (op.t === 'addItem') { const x = D.extra.find(e => e[1].toLowerCase() === op.code.toLowerCase()); if (x && !D.rows.some(r => r.code === x[1])) D.rows.push(mk(D.rows.length, x[1], x[0], x[0].split(' - ')[1] || '', x[2], false, false, null)); }
         else if (op.t === 'skipItem') { if (!D.skipped.includes(op.code.toLowerCase())) D.skipped.push(op.code.toLowerCase()); }

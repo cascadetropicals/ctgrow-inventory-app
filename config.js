@@ -4,5 +4,5 @@ export const CONFIG = {
   POLL_SECONDS: 8, // changes made on another phone show up within a few seconds while the app is on screen
   FULL_RELOAD_SECONDS: 300,
   APP_NAME: 'CT Grow Inventory',
-  VERSION: 'cgi-v2'
+  VERSION: 'cgi-v3'
 };

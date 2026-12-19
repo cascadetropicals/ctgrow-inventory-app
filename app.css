@@ -201,3 +201,23 @@ button{cursor:pointer}
 .nirow .nm{flex:1;min-width:0}.nirow .nm b{display:block}.nirow .nm small{display:block;color:var(--ink-3)}
 .niact{display:flex;gap:8px;flex-shrink:0}
 @media (max-width:480px){.nirow{flex-wrap:wrap}.niact{width:100%}.niact .btn{flex:1}}
+
+/* Quick count */
+.chips{display:flex;gap:8px;overflow-x:auto;padding:4px 12px 10px;position:sticky;top:0;z-index:2;background:var(--paper);scrollbar-width:none}
+.chips::-webkit-scrollbar{display:none}
+.chip{flex:0 0 auto;min-height:40px;padding:0 14px;border-radius:999px;border:1.5px solid var(--line);background:var(--surface);font-weight:700;font-size:14px;color:var(--ink-2);white-space:nowrap}
+.chip[aria-pressed=true]{background:var(--spruce);border-color:var(--spruce);color:var(--on-spruce)}
+.chip.clear{background:transparent;border-style:dashed}
+.qrow{cursor:default}
+.qrow .qage{flex:0 0 auto}
+.qwrap{position:relative;flex:0 0 auto;display:inline-flex;align-items:center}
+.qin{width:96px;min-height:48px;padding:0 34px 0 10px;border-radius:10px;border:1.5px solid var(--line);background:var(--surface);font:700 18px/1 var(--font);text-align:right;outline:0;-moz-appearance:textfield}
+.qin::-webkit-outer-spin-button,.qin::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
+.qin:focus{border-color:var(--spruce);box-shadow:0 0 0 3px var(--spruce-tint)}
+.qok{position:absolute;right:8px;top:50%;width:20px;height:20px;margin-top:-10px;color:var(--green);opacity:0;transition:opacity .25s;pointer-events:none}
+.qok svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round}
+.qwrap.ok .qok{opacity:1}
+.qwrap.ok .qin{border-color:var(--green)}
+#toast.act{pointer-events:auto;display:flex;align-items:center;justify-content:space-between;gap:14px;width:min(92vw,520px);text-align:left}
+#toast.act span{flex:1;min-width:0;overflow-wrap:anywhere}
+#toast .tundo{min-height:40px;padding:0 12px;border:1.5px solid currentColor;border-radius:10px;background:transparent;color:inherit;font-weight:800}

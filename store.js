@@ -73,7 +73,7 @@ function applyLocal(op) {
   else if (op.t === 'setting') S.hbOnly = op.v === true;
   else if (op.t === 'addItem') { if (!S.added.includes(op.code.toLowerCase())) S.added.push(op.code.toLowerCase()); }
   else if (op.t === 'skipItem') { if (!S.skipped.includes(op.code.toLowerCase())) S.skipped.push(op.code.toLowerCase()); }
-  else if (op.t === 'count') { const row = S.rows.find(x => x.code === op.code); if (row) row.lc = op.at; }
+  else if (op.t === 'count') { const row = S.rows.find(x => x.code === op.code); if (row) { row.lc = op.at; if (op.quick) row.oh = Number(op.qty); } }
   else if (op.t === 'noteAdd') { if (!S.notes.some(n => n.pending === op.id)) S.notes.push({ r: 0, text: op.text, fp: '', pending: op.id }); }
   else if (op.t === 'noteEdit') { const n = S.notes.find(x => x.r === op.r && x.fp === op.fp); if (n) n.text = op.text; }
   else if (op.t === 'noteDel') { S.notes = S.notes.filter(x => !(x.r === op.r && x.fp === op.fp)); }
@@ -100,6 +100,20 @@ export function setHb(v) { enqueue({ t: 'setting', k: 'HB Only', v: !!v }); }
 export function addRecord(kind, rec) {
   const item = S.cat && S.cat.items.find(i => i[0] === rec.plant);
   enqueue({ t: kind, ...rec, code: item ? item[1] : '', at: ptNow() });
+}
+// Quick count: one counting record with the typed number (the count IS the new on-hand number). The backend uses the plant's usual counting location.
+export function quickCount(row, qty, note) {
+  const prev = row.oh;
+  const op = { t: 'count', quick: true, plant: row.name, code: row.code, qty, loc: '', upc: '', notes: note || 'Quick count (app)', at: ptNow() };
+  enqueue(op);
+  return { id: op.id, row, prev };
+}
+// Undo: if the record has not left the phone yet, take it back; otherwise write a new record with the old number.
+export function undoQuick(info) {
+  const q = S.queue.find(o => o.id === info.id);
+  if (q && !inflight.has(q.id)) { S.queue = S.queue.filter(o => o.id !== info.id); info.row.oh = info.prev; saveQueue(); emit('data'); if (!S.queue.length) setStatus('saved'); return 'cancelled'; }
+  if (typeof info.prev === 'number') { quickCount(info.row, info.prev, 'Undo of quick count (app)'); return 'reverted'; }
+  return 'none';
 }
 export const addItem = code => enqueue({ t: 'addItem', code });
 export const skipItem = code => enqueue({ t: 'skipItem', code });
