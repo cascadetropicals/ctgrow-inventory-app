@@ -46,6 +46,7 @@ export async function load(quiet) {
     S.rows = r.rows; S.notes = r.notes; S.hbOnly = !!r.hbOnly; S.skipped = r.skipped || []; S.added = []; S.ver = r.ver; S.auditDays = r.auditDays || 35;
     S.loaded = true; S.fromCache = false; S.cacheAt = Date.now();
     S.queue.forEach(applyLocal); // keep changes that are still waiting to be sent
+    applyHolds();
     jset(K.cache, { rows: S.rows, notes: S.notes, hbOnly: S.hbOnly, skipped: S.skipped, auditDays: S.auditDays, at: S.cacheAt });
     if (!S.queue.length) setStatus('saved'); else emit('status');
     emit('data');
@@ -78,6 +79,10 @@ function applyLocal(op) {
   else if (op.t === 'noteEdit') { const n = S.notes.find(x => x.r === op.r && x.fp === op.fp); if (n) n.text = op.text; }
   else if (op.t === 'noteDel') { S.notes = S.notes.filter(x => !(x.r === op.r && x.fp === op.fp)); }
 }
+// After a Quick count the sheet needs a short time to recalculate: keep the typed number on screen for 75 s and re-read the sheet a few times.
+const holds = {};
+function applyHolds() { const now = Date.now(); Object.keys(holds).forEach(c => { if (holds[c].until < now) { delete holds[c]; return; } const row = S.rows.find(x => x.code === c); if (row) row.oh = holds[c].v; }); }
+function holdOh(code, v) { holds[code] = { v: Number(v), until: Date.now() + 75000 }; [12000, 30000, 80000].forEach(ms => setTimeout(() => { if (S.token && !S.queue.length) load(true); }, ms)); }
 const inflight = new Set();
 function enqueue(op) {
   op.id = uid();
@@ -105,13 +110,13 @@ export function addRecord(kind, rec) {
 export function quickCount(row, qty, note) {
   const prev = row.oh;
   const op = { t: 'count', quick: true, plant: row.name, code: row.code, qty, loc: '', upc: '', notes: note || 'Quick count (app)', at: ptNow() };
-  enqueue(op);
+  enqueue(op); holdOh(row.code, qty);
   return { id: op.id, row, prev };
 }
 // Undo: if the record has not left the phone yet, take it back; otherwise write a new record with the old number.
 export function undoQuick(info) {
   const q = S.queue.find(o => o.id === info.id);
-  if (q && !inflight.has(q.id)) { S.queue = S.queue.filter(o => o.id !== info.id); info.row.oh = info.prev; saveQueue(); emit('data'); if (!S.queue.length) setStatus('saved'); return 'cancelled'; }
+  if (q && !inflight.has(q.id)) { S.queue = S.queue.filter(o => o.id !== info.id); info.row.oh = info.prev; delete holds[info.row.code]; saveQueue(); emit('data'); if (!S.queue.length) setStatus('saved'); return 'cancelled'; }
   if (typeof info.prev === 'number') { quickCount(info.row, info.prev, 'Undo of quick count (app)'); return 'reverted'; }
   return 'none';
 }
