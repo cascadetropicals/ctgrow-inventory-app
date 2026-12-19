@@ -39,7 +39,7 @@ const ES = {
   'If you type the same number nothing is saved. To confirm an unchanged count use the Counting tab.': 'Si escribes el mismo número no se guarda nada. Para confirmar un conteo sin cambios usa la pestaña Conteo.',
   'Shows all items of the Avail CTGrow tab, also those with 0 on hand. Filters at the top can be combined.': 'Muestra todos los artículos de la pestaña Avail CTGrow, también los que tienen 0 en mano. Los filtros de arriba se pueden combinar.',
   'Sorted by size, A to Z.': 'Ordenado por tamaño, de la A a la Z.', 'items': 'artículos', 'saved': 'guardado', 'Saved:': 'Guardado:', 'Undo': 'Deshacer', 'Undone.': 'Deshecho.', 'Enter a whole number, 0 or more.': 'Escribe un número entero, 0 o más.', 'Not counted': 'Sin contar',
-  'Qty on hand': 'Cantidad en mano', 'No items match these filters.': 'Ningún artículo coincide con estos filtros.',
+  'Qty on hand': 'Cantidad en mano', 'Plant': 'Planta', 'CTGrow qty OH': 'Cant. OH CTGrow', 'No items match these filters.': 'Ningún artículo coincide con estos filtros.',
   'Signed in as': 'Sesión de', 'Theme': 'Tema', 'Automatic': 'Automático', 'Light': 'Claro', 'Dark': 'Oscuro', 'Language': 'Idioma', 'Open CTG Dash': 'Abrir CTG Dash', 'Refresh now': 'Actualizar ahora', 'Switch user': 'Cambiar de usuario',
   'Give feedback': 'Dar opinión', 'The app is easy to use.': 'La app es fácil de usar.', 'The app helps me do my work.': 'La app me ayuda a hacer mi trabajo.',
   'Strongly disagree': 'Muy en desacuerdo', 'Disagree': 'En desacuerdo', 'Neutral': 'Neutral', 'Agree': 'De acuerdo', 'Strongly agree': 'Muy de acuerdo',

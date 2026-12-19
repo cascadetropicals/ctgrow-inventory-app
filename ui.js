@@ -358,6 +358,7 @@ function renderQuick(box) {
   if (!S.loaded) { box.append(h('div', { class: 'wait' }, t('Loading…'))); return; }
   if (!rows.length) { box.append(h('div', { class: 'empty' }, h('b', {}, t(U.q ? 'Nothing found' : 'No items match these filters.')))); return; }
   const list = h('div', { class: 'rows q' });
+  list.append(h('div', { class: 'qhd' }, h('span', { class: 'grow' }, t('Plant')), h('span', { class: 'qcol' }, t('CTGrow qty OH'))));
   rows.forEach(r => {
     const inp = h('input', { class: 'qin', type: 'number', inputmode: 'numeric', min: '0', step: '1', autocomplete: 'off', 'aria-label': r.name + ' – ' + t('Qty on hand'), value: ohStr(r.oh) });
     const wrap = h('span', { class: 'qwrap' }, inp, h('span', { class: 'qok', 'aria-hidden': 'true' }, svg(ICON.check)));

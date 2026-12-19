@@ -208,6 +208,9 @@ button{cursor:pointer}
 .chip{flex:0 0 auto;min-height:40px;padding:0 14px;border-radius:999px;border:1.5px solid var(--line);background:var(--surface);font-weight:700;font-size:14px;color:var(--ink-2);white-space:nowrap}
 .chip[aria-pressed=true]{background:var(--spruce);border-color:var(--spruce);color:var(--on-spruce)}
 .chip.clear{background:transparent;border-style:dashed}
+.qhd{display:flex;align-items:flex-end;gap:12px;padding:10px 16px 6px;font:700 12px/1.2 var(--font);letter-spacing:.04em;text-transform:uppercase;color:var(--ink-3,var(--ink-2));border-bottom:1px solid var(--line)}
+.qhd .grow{flex:1}
+.qhd .qcol{flex:0 0 auto;width:96px;text-align:right;color:var(--spruce)}
 .qrow{cursor:default}
 .qrow .qage{flex:0 0 auto}
 .qwrap{position:relative;flex:0 0 auto;display:inline-flex;align-items:center}
