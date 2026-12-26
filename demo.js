@@ -10,7 +10,7 @@ const sizes = ['4in', '6in', '8in', '4in', '1 gal', '6in', '8in', '4in', '4in', 
 const D = {
   rows: names.map((n, i) => mk(i, 'CT' + String(100 + i), n, sizes[i], i === 11 ? 0 : 60 + i * 7, i % 2 === 0, i % 3 !== 0, [3, 12, 40, null, 20, 70, 5, 36, 1, 100, 34, 8][i])),
   notes: [{ r: 3, text: 'If certain item does not show up in CTGrow avail tab it was not counted/transferred to CT before OR CTGrow OH qty is 0 or less. To make an item show up, submit a counting or transfer record.', fp: 'n1' }],
-  hbOnly: false, skipped: [], ver: 1,
+  skipped: [], ver: 1, today: {},
   extra: [['Dracaena Lemon Lime - 6in', 'CT900', 18], ['Sansevieria Zeylanica - 4in', 'CT901', 44], ['Alocasia Polly - 4in', 'CT902', 7]]
 };
 const locs = ['Linea 3', 'Linea 2', 'Linea 1'];
@@ -20,16 +20,16 @@ export function handle(action, body) {
     case 'cfg': return { googleClientId: '', ver: 'demo' };
     case 'login': return { ok: true, token: 'demo', name: 'Demo', email: 'demo@example.com', role: 'admin' };
     case 'ping': return { ok: true, ver: String(D.ver) };
-    case 'load': return { ok: true, ver: String(D.ver), rows: JSON.parse(JSON.stringify(D.rows)), notes: JSON.parse(JSON.stringify(D.notes)), hbOnly: D.hbOnly, skipped: D.skipped.slice(), auditDays: 35, settings: {} };
+    case 'load': return { ok: true, ver: String(D.ver), rows: JSON.parse(JSON.stringify(D.rows)), notes: JSON.parse(JSON.stringify(D.notes)), skipped: D.skipped.slice(), auditDays: 35, settings: {} };
     case 'catalog': return cat();
+    case 'todayCount': { const c = D.today[body.code]; return { ok: true, n: c ? c.n : 0, total: c ? c.total : 0 }; }
     case 'feedback': return { ok: true };
     case 'save': {
       const results = [];
       for (const op of body.ops || []) {
         let ok = true;
         if (op.t === 'avail') { const row = D.rows.find(x => x.r === op.r && x.fp === op.fp); if (row) Object.assign(row, op.patch, { edited: op.at }); else ok = false; }
-        else if (op.t === 'setting') D.hbOnly = op.v === true;
-        else if (op.t === 'count') { const row = D.rows.find(x => x.code === op.code); if (row) { row.lc = op.at; row.oh = op.quick ? Number(op.qty) : (Number(row.oh) || 0) + Number(op.qty); } }
+        else if (op.t === 'count') { const c = D.today[op.code] || (D.today[op.code] = { n: 0, total: 0 }); c.n++; c.total = op.quick ? Number(op.qty) : c.total + Number(op.qty); const row = D.rows.find(x => x.code === op.code); if (row) { row.lc = op.at; row.oh = c.total; } }
         else if (op.t === 'transfer') { const row = D.rows.find(x => x.code === op.code); if (row) row.oh = (Number(row.oh) || 0) + Number(op.qty); }
         else if (op.t === 'addItem') { const x = D.extra.find(e => e[1].toLowerCase() === op.code.toLowerCase()); if (x && !D.rows.some(r => r.code === x[1])) D.rows.push(mk(D.rows.length, x[1], x[0], x[0].split(' - ')[1] || '', x[2], false, false, null)); }
         else if (op.t === 'skipItem') { if (!D.skipped.includes(op.code.toLowerCase())) D.skipped.push(op.code.toLowerCase()); }

@@ -5,6 +5,7 @@ import { uid } from './format.js';
 
 const K = { session: 'cgi_session', queue: 'cgi_queue', cache: 'cgi_cache', cat: 'cgi_cat' };
 export const S = { user: null, token: '', rows: [], notes: [], hbOnly: false, skipped: [], added: [], cat: null, catAt: 0, status: 'saved', queue: [], lastErr: '', ver: '', loaded: false, fromCache: false, cacheAt: 0, auditDays: 35 };
+const hbKey = () => 'cgi_hb_' + (S.user && S.user.email || '');
 const subs = new Set();
 export const subscribe = f => { subs.add(f); return () => subs.delete(f); };
 const emit = (w, x) => subs.forEach(f => { try { f(w, x); } catch (e) { console.error(e); } });
@@ -19,15 +20,15 @@ const saveQueue = () => jset(K.queue, S.queue);
 export function restore() {
   const s = jget(K.session);
   if (!s || !s.token) return false;
-  S.token = s.token; S.user = { name: s.name, email: s.email };
+  S.token = s.token; S.user = { name: s.name, email: s.email }; S.hbOnly = jget(hbKey()) === true;
   S.queue = jget(K.queue) || [];
   const c = jget(K.cache);
-  if (c && c.rows) { S.rows = c.rows; S.notes = c.notes || []; S.hbOnly = !!c.hbOnly; S.skipped = c.skipped || []; S.auditDays = c.auditDays || 35; S.cacheAt = c.at || 0; S.fromCache = true; S.loaded = true; S.queue.forEach(applyLocal); }
+  if (c && c.rows) { S.rows = c.rows; S.notes = c.notes || []; S.skipped = c.skipped || []; S.auditDays = c.auditDays || 35; S.cacheAt = c.at || 0; S.fromCache = true; S.loaded = true; S.queue.forEach(applyLocal); }
   const cat = jget(K.cat); if (cat && cat.items) { S.cat = cat; S.catAt = cat.at || 0; }
   return true;
 }
 export function setSession(r) {
-  S.token = r.token; S.user = { name: r.name, email: r.email };
+  S.token = r.token; S.user = { name: r.name, email: r.email }; S.hbOnly = jget(hbKey()) === true;
   jset(K.session, { token: r.token, name: r.name, email: r.email });
 }
 export function logout() {
@@ -43,11 +44,11 @@ export async function load(quiet) {
     if (!quiet && !S.loaded) setStatus('saving');
     const r = await api.call('load', {}, S.token);
     if (r.error) { setStatus('err', r.error); emit('loaderror', r.error); return; }
-    S.rows = r.rows; S.notes = r.notes; S.hbOnly = !!r.hbOnly; S.skipped = r.skipped || []; S.added = []; S.ver = r.ver; S.auditDays = r.auditDays || 35;
+    S.rows = r.rows; S.notes = r.notes; S.skipped = r.skipped || []; S.added = []; S.ver = r.ver; S.auditDays = r.auditDays || 35;
     S.loaded = true; S.fromCache = false; S.cacheAt = Date.now();
     S.queue.forEach(applyLocal); // keep changes that are still waiting to be sent
     applyHolds();
-    jset(K.cache, { rows: S.rows, notes: S.notes, hbOnly: S.hbOnly, skipped: S.skipped, auditDays: S.auditDays, at: S.cacheAt });
+    jset(K.cache, { rows: S.rows, notes: S.notes, skipped: S.skipped, auditDays: S.auditDays, at: S.cacheAt });
     if (!S.queue.length) setStatus('saved'); else emit('status');
     emit('data');
   } catch (e) { onFail(e); }
@@ -71,7 +72,6 @@ export const refreshNow = async () => { await flush(); await load(true); await l
 const rowOf = (r, fp) => S.rows.find(x => x.r === r && x.fp === fp);
 function applyLocal(op) {
   if (op.t === 'avail') { const row = rowOf(op.r, op.fp); if (row) { Object.assign(row, op.patch); row.edited = op.at || row.edited; } }
-  else if (op.t === 'setting') S.hbOnly = op.v === true;
   else if (op.t === 'addItem') { if (!S.added.includes(op.code.toLowerCase())) S.added.push(op.code.toLowerCase()); }
   else if (op.t === 'skipItem') { if (!S.skipped.includes(op.code.toLowerCase())) S.skipped.push(op.code.toLowerCase()); }
   else if (op.t === 'count') { const row = S.rows.find(x => x.code === op.code); if (row) { row.lc = op.at; if (op.quick) row.oh = Number(op.qty); } }
@@ -89,7 +89,6 @@ function enqueue(op) {
   // merge into a change to the same row that is still waiting (not on its way yet)
   const same = op.t === 'avail' && S.queue.find(q => q.t === 'avail' && q.r === op.r && q.fp === op.fp && !inflight.has(q.id));
   if (same) { Object.assign(same.patch, op.patch); same.at = op.at; }
-  else if (op.t === 'setting') { S.queue = S.queue.filter(q => !(q.t === 'setting' && !inflight.has(q.id))); S.queue.push(op); }
   else S.queue.push(op);
   applyLocal(op); saveQueue(); emit('data'); setStatus('saving');
   schedule(0);
@@ -101,11 +100,27 @@ function ptNow() {
   return g('year') + '-' + g('month') + '-' + g('day') + 'T' + g('hour') + ':' + g('minute') + ':' + g('second');
 }
 export function editRow(row, patch) { enqueue({ t: 'avail', r: row.r, fp: row.fp, patch: { ...patch }, at: ptNow() }); }
-export function setHb(v) { enqueue({ t: 'setting', k: 'HB Only', v: !!v }); }
+// HB Only: off by default, remembered per person on this device (not shared)
+export function setHb(v) { S.hbOnly = !!v; jset(hbKey(), S.hbOnly); emit('data'); }
 export function addRecord(kind, rec) {
   const item = S.cat && S.cat.items.find(i => i[0] === rec.plant);
   enqueue({ t: kind, ...rec, code: item ? item[1] : '', at: ptNow() });
 }
+// Was this item already counted today? Returns { n, total } (server records + records still waiting on this phone), or null when it was not counted today.
+export async function countedToday(code) {
+  let base = null;
+  try {
+    const r = await Promise.race([api.call('todayCount', { code }, S.token), new Promise((_, no) => setTimeout(() => no(new Error('slow')), 8000))]);
+    if (r && r.ok) base = { n: r.n, total: Number(r.total) || 0 };
+  } catch (e) { if (e.auth) { onFail(e); throw e; } }
+  if (!base) { // offline: use what this phone knows
+    const row = S.rows.find(x => x.code === code);
+    return row && String(row.lc || '').slice(0, 10) === ptNow().slice(0, 10) ? { n: 1, total: Number(row.oh) || 0, offline: true } : null;
+  }
+  S.queue.filter(o => o.t === 'count' && o.code === code).forEach(o => { base.n++; base.total = o.quick ? Number(o.qty) : base.total + Number(o.qty); });
+  return base.n ? base : null;
+}
+export const showOh = (code, v) => { const row = S.rows.find(x => x.code === code); if (row) { row.oh = v; holdOh(code, v); emit('data'); } };
 // Quick count: one counting record with the typed number (the count IS the new on-hand number). The backend uses the plant's usual counting location.
 export function quickCount(row, qty, note) {
   const prev = row.oh;

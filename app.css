@@ -88,11 +88,7 @@ button{cursor:pointer}
 .sect .grow{flex:1}
 .info-btn{width:30px;height:30px;border-radius:50%;border:1.5px solid var(--ink-3);background:transparent;color:var(--ink-2);display:inline-grid;place-items:center;font:700 15px/1 var(--font);padding:0}
 .card-t{margin:0 12px;background:var(--surface);border:1px solid var(--line);border-radius:14px;overflow:hidden}
-.ftable{display:grid;grid-template-columns:34% 1fr 28px;align-items:center}
-.ftable .th{padding:12px 14px;font-weight:700;border-bottom:1px solid var(--line);font-size:14px}
-.ftable .td{padding:6px 14px;min-height:54px;display:flex;align-items:center}
-.ftable .td.name{color:var(--ink-2)}
-.ftable .chev{color:var(--ink-3);font-size:22px;text-align:center}
+.frow{display:flex;align-items:center;justify-content:space-between;padding:6px 14px;min-height:54px}
 .cbx{width:28px;height:28px;border-radius:8px;border:2.5px solid var(--red);display:inline-grid;place-items:center;background:transparent;padding:0}
 .cbx.on{background:var(--green);border-color:var(--green);color:#fff}
 .cbx svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:3.2;stroke-linecap:round;stroke-linejoin:round}
@@ -144,7 +140,7 @@ button{cursor:pointer}
 .pick .ph{color:var(--ink-3)}
 .upc{display:flex;gap:8px}.upc input{flex:1}
 .upc .btn{min-width:52px;padding:0 12px}
-.form .ro-box{padding:10px 12px;border-radius:10px;background:var(--surface);border:1px solid var(--line);display:flex;justify-content:space-between;gap:10px}
+.form .ro-box,.body .ro-box{padding:10px 12px;border-radius:10px;background:var(--surface);border:1px solid var(--line);display:flex;justify-content:space-between;gap:10px}
 .form .ro-box b{font-weight:700}
 .form .actions{display:flex;gap:10px;position:sticky;bottom:0;padding:10px 0 4px;background:var(--paper)}
 .form .actions .btn{flex:1}
@@ -226,3 +222,5 @@ button{cursor:pointer}
 #toast .tundo{min-height:40px;padding:0 12px;border:1.5px solid currentColor;border-radius:10px;background:transparent;color:inherit;font-weight:800}
 @media (min-width:900px){.rows.q{max-width:640px;margin-left:12px;margin-right:0}.chips{max-width:640px}}
 .fld .qwrap{justify-self:end}
+.body .ro-box{margin-bottom:8px}
+.ro-box.after{background:var(--spruce-tint);color:var(--spruce)}.ro-box.after span{color:inherit;font-weight:700}.ro-box.after b{font-size:22px}

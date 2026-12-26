@@ -1,5 +1,5 @@
 // Screens: Counting, Quick count, Transfer, Avail CTGrow (list + detail), Notes, Audit. Plain DOM, no framework.
-import { S, subscribe, editRow, setHb, addItem, skipItem, addRecord, quickCount, undoQuick, noteAdd, noteEdit, noteDel, loadCatalog, refreshNow, logout } from './store.js';
+import { S, subscribe, editRow, setHb, addItem, skipItem, addRecord, countedToday, showOh, quickCount, undoQuick, noteAdd, noteEdit, noteDel, loadCatalog, refreshNow, logout } from './store.js';
 import { fmtNum, norm } from './format.js';
 import { t, getLang, setLang } from './i18n.js';
 import * as api from './api.js';
@@ -154,8 +154,7 @@ function renderAvail(box) {
   const nn = newItems().length;
   if (nn) box.append(h('button', { class: 'nudge', type: 'button', onclick: newItemsSheet }, h('span', {}, h('b', {}, nn === 1 ? t('1 new item now has CTGrow on hand') : fmtNum(nn) + ' ' + t('new items now have CTGrow on hand')), h('small', {}, t('Tap to add them to this list'))), h('span', { class: 'btn sm primary' }, t('Review'))));
   box.append(h('div', { class: 'sect' }, h('span', { class: 'grow' }, t('CTGrow Avail Filter'))));
-  box.append(h('div', { class: 'card-t ftable' }, h('div', { class: 'th' }, '#'), h('div', { class: 'th', style: 'grid-column:2/4' }, t('Filter')),
-    h('div', { class: 'td name' }, ''), h('div', { class: 'td', style: 'grid-column:2/4;justify-content:space-between' }, h('b', {}, t('HB Only')), checkbox(S.hbOnly, t('HB Only'), () => setHb(!S.hbOnly)))));
+  box.append(h('div', { class: 'card-t frow' }, h('b', {}, t('HB Only')), checkbox(S.hbOnly, t('HB Only'), () => setHb(!S.hbOnly))));
   box.append(h('div', { class: 'sect' }, h('span', { class: 'grow' }, t('CTGrow Avail') + ' (' + fmtNum(shown.length) + ')'), infoBtn(availInfo)));
   if (!S.loaded) { box.append(h('div', { class: 'wait' }, t('Loading…'))); return; }
   if (!shown.length) { box.append(h('div', { class: 'empty' }, h('b', {}, t(q ? 'Nothing found' : 'No items to show')), t(q ? 'Try another word.' : 'Items appear here after a counting or transfer record.'))); return; }
@@ -183,7 +182,7 @@ function availInfo() {
   const n = availRows().length, m = S.rows.length;
   infoSheet(t('CTGrow Avail'), [
     t('Shows items that have a CT - ITEM CODE and a CTGrow OH Qty above 0.'),
-    (S.hbOnly ? t('HB Only is ON: only items marked HB are shown.') : t('HB Only is OFF: all items are shown.')) + ' ' + t('Shared for everyone'),
+    (S.hbOnly ? t('HB Only is ON: only items marked HB are shown.') : t('HB Only is OFF: all items are shown.')) + ' ' + t('Only for you, saved on this device.'),
     t('Sorted by size, A to Z. Y = available, N = not available.'),
     t('Showing') + ' ' + fmtNum(n) + ' ' + t('of') + ' ' + fmtNum(m) + ' ' + t('rows in the Avail tab.'),
     t('To make an item show up, submit a counting or transfer record, or add it from the new items message.')]);
@@ -287,8 +286,24 @@ function renderForm(box, kind) {
   btn.disabled = !ok();
   form.append(h('div', { class: 'actions' }, h('button', { class: 'btn', type: 'button', onclick: () => { U.forms[kind] = newForm(kind); redraw(); } }, t('Clear')), btn));
   function redraw() { box.textContent = ''; renderForm(box, kind); }
-  function save() {
+  async function save() {
     if (!ok()) { toast('Fill in the plant, quantity and location.'); return; }
+    if (kind !== 'count') { store(); return; }
+    if (btn.disabled) return;
+    btn.disabled = true; btn.textContent = t('Checking…');
+    let c = null;
+    try { c = await countedToday(item[1]); } catch (e) { return; } finally { btn.disabled = false; btn.textContent = t('Save'); }
+    if (!box.contains(form) || !ok()) return; // the person left the screen meanwhile
+    if (!c) { store(); return; }
+    const qty = Number(F.qty), after = c.total + qty; // records of the same day are added up in the sheet
+    const line = (a, b, cls) => h('div', { class: 'ro-box' + (cls ? ' ' + cls : '') }, h('span', {}, t(a)), h('b', {}, b));
+    const close = sheetOpen(t('Already counted today'), h('div', { class: 'body' }, h('p', {}, h('b', {}, F.plant)),
+      line('Counted today so far', fmtNum(c.total)), line('This count', (qty < 0 ? '' : '+') + fmtNum(qty)), line('CTGrow OH Qty will show', fmtNum(after), 'after'),
+      h('p', { class: 'hintline' }, t('Counts of the same day are added up. To replace the number, cancel and use Quick count.')),
+      c.offline ? h('p', { class: 'hintline' }, t('No connection: these numbers may be out of date.')) : null),
+    h('footer', {}, h('button', { class: 'btn', type: 'button', onclick: () => close() }, t('Cancel')), h('button', { class: 'btn primary', type: 'button', onclick: () => { const code = item[1]; close(); store(); showOh(code, after); } }, t('Save'))));
+  }
+  function store() {
     const rec = { upc: F.upc ? Number(F.upc) : '', plant: F.plant, qty: Number(F.qty), loc: F.loc, notes: F.notes };
     if (kind === 'count') rec.date = mdy(F.date);
     addRecord(kind, rec);
