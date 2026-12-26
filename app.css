@@ -89,7 +89,7 @@ button{cursor:pointer}
 .info-btn{width:30px;height:30px;border-radius:50%;border:1.5px solid var(--ink-3);background:transparent;color:var(--ink-2);display:inline-grid;place-items:center;font:700 15px/1 var(--font);padding:0}
 .card-t{margin:0 12px;background:var(--surface);border:1px solid var(--line);border-radius:14px;overflow:hidden}
 .frow{display:flex;align-items:center;justify-content:space-between;padding:6px 14px;min-height:54px}
-.cbx{width:28px;height:28px;border-radius:8px;border:2.5px solid var(--red);display:inline-grid;place-items:center;background:transparent;padding:0}
+.cbx{width:28px;height:28px;border-radius:8px;border:2.5px solid var(--ink-3);display:inline-grid;place-items:center;background:transparent;padding:0}
 .cbx.on{background:var(--green);border-color:var(--green);color:#fff}
 .cbx svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:3.2;stroke-linecap:round;stroke-linejoin:round}
 /* item rows */
