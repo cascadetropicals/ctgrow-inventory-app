@@ -32,8 +32,7 @@ async function initSignIn() {
       const s = document.createElement('script'); s.src = 'https://accounts.google.com/gsi/client'; s.async = true; s.onload = ok; s.onerror = no; document.head.append(s);
     });
     google.accounts.id.initialize({ client_id: cfg.googleClientId, callback: onCredential, auto_select: false });
-    const dark = document.documentElement.dataset.theme === 'dark' || (!document.documentElement.dataset.theme && matchMedia('(prefers-color-scheme:dark)').matches);
-    google.accounts.id.renderButton($('#gbtn'), { theme: dark ? 'filled_black' : 'outline', size: 'large', width: 300, text: 'signin_with', locale: getLang() });
+    google.accounts.id.renderButton($('#gbtn'), { theme: 'outline', size: 'large', width: 300, text: 'signin_with', locale: getLang() });
     gsiDone = true;
     $('#loginErr').textContent = '';
   } catch (e) { $('#loginErr').textContent = t('No connection. Try again.'); }

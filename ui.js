@@ -1,5 +1,5 @@
 // Screens: Counting, Quick count, Transfer, Avail CTGrow (list + detail), Notes, Audit. Plain DOM, no framework.
-import { S, subscribe, editRow, setHb, addItem, skipItem, addRecord, countedToday, showOh, quickCount, undoQuick, noteAdd, noteEdit, noteDel, loadCatalog, refreshNow, logout } from './store.js';
+import { S, subscribe, editRow, addItem, setHb, addRecord, countedToday, showOh, quickCount, undoQuick, noteAdd, noteEdit, noteDel, loadCatalog, refreshNow, logout } from './store.js';
 import { fmtNum, norm } from './format.js';
 import { t, getLang, setLang } from './i18n.js';
 import * as api from './api.js';
@@ -27,7 +27,7 @@ const ICON = {
   scan: '<path d="M4 8V5h3M20 8V5h-3M4 16v3h3M20 16v3h-3M7 12h10"/>',
   back: '<path d="M15 5l-7 7 7 7"/>', check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>', chev: '<path d="M9 5l7 7-7 7"/>', plus: '<path d="M12 5v14M5 12h14"/>', quick: '<path d="M10 6h10M10 12h10M10 18h10"/><path d="M3.5 6.5l1.3 1.3L7 5.5M3.5 12.5l1.3 1.3L7 11.5M3.5 18.5l1.3 1.3L7 17.5"/>'
 };
-const TABS = [['count', 'Counting', ICON.count], ['quick', 'Quick count', ICON.quick], ['transfer', 'Transfer', ICON.transfer], ['avail', 'Avail CTGrow', ICON.avail], ['notes', 'Notes', ICON.notes], ['audit', 'Audit', ICON.audit]];
+const TABS = [['count', 'Counting', ICON.count], ['avail', 'Avail CTGrow', ICON.avail], ['audit', 'Audit', ICON.audit], ['quick', 'Quick count', ICON.quick], ['transfer', 'Transfer', ICON.transfer], ['notes', 'Notes', ICON.notes]];
 
 // ---------------- state ----------------
 const U = { tab: 'count', sel: null, q: '', forms: { count: null, transfer: null }, qf: { audit: false, hb: false, avail: false, zero: false }, qDirty: false };
@@ -43,20 +43,10 @@ const mdy = iso => { const p = String(iso).slice(0, 10).split('-'); return Numbe
 
 // ---------------- list rules (same as the AppSheet slice "Avail CTGrow 2") ----------------
 const isTrue = v => v === true || String(v).toUpperCase() === 'TRUE';
-// New items: plants with CTGrow OH Qty above 0 in CG INVENTORY whose CT - ITEM CODE is not on the Avail tab yet and was not marked "Not needed".
-export function newItems() {
-  if (!S.cat || !S.loaded) return [];
-  const have = new Set(S.rows.map(r => String(r.code).toLowerCase())), out = [], seen = new Set();
-  S.cat.items.forEach(i => {
-    const code = String(i[1] || '').trim(), c = code.toLowerCase(), oh = Number(i[4]);
-    if (!code || !(oh > 0) || seen.has(c) || have.has(c) || S.skipped.includes(c) || S.added.includes(c)) return;
-    seen.add(c); out.push({ code, name: i[0], oh });
-  });
-  return out.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-}
 export const baseRows = () => S.rows.filter(r => r.code && typeof r.oh === 'number' && r.oh > 0);
 const bySize = (a, b) => (a.size < b.size ? -1 : a.size > b.size ? 1 : a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
-const availRows = () => baseRows().filter(r => !S.hbOnly || isTrue(r.hb)).sort(bySize);
+// Every item of the Avail tab, also with 0 on hand (AppSheet hid those; items can now be added before there is stock)
+const availRows = () => S.rows.filter(r => r.code).filter(r => !S.hbOnly || isTrue(r.hb)).sort(bySize);
 const match = (r, q) => !q || [r.name, r.code, r.size, r.loc, r.barcode].some(v => norm(v).includes(q));
 function auditRows() {
   const lim = S.auditDays;
@@ -90,7 +80,7 @@ function pickList({ title, options, value, onPick, search, plain }) {
     list.textContent = '';
     const f = options.filter(o => !q || norm(o).includes(q));
     if (!f.length) list.append(h('div', { class: 'empty' }, t('Nothing found')));
-    f.slice(0, 300).forEach(o => list.append(h('button', { class: 'opt', type: 'button', role: 'radio', 'aria-checked': String(o === value), onclick: () => { close(); onPick(o); } }, h('i', {}), h('span', {}, o))));
+    f.slice(0, 300).forEach(o => list.append(h('button', { class: 'opt', type: 'button', role: 'radio', 'aria-checked': String(o === value), onclick: () => { close(); onPick(o); } }, h('i', {}), nameSized(o))));
   };
   const inp = h('input', { type: 'search', placeholder: 'Search', 'aria-label': 'Search', autocomplete: 'off' });
   inp.addEventListener('input', () => draw(norm(inp.value)));
@@ -149,43 +139,43 @@ function renderWho() { const w = $('#whoami'); w.textContent = S.user ? S.user.n
 function checkbox(on, label, onTap) {
   return h('button', { class: 'cbx' + (on ? ' on' : ''), type: 'button', role: 'checkbox', 'aria-checked': String(!!on), 'aria-label': label, onclick: onTap }, on ? svg(ICON.check) : null);
 }
+// Add: choose a plant that is not in the Avail tab yet, confirm, then its detail opens so it can be filled in
+let openAfter = '';
+async function addSheet() {
+  const cat = S.cat || (toast('Loading…'), await loadCatalog());
+  if (!cat) { toast('No connection. Try again.'); return; }
+  const have = new Set(S.rows.map(r => r.code.toLowerCase()).concat(S.queue.filter(o => o.t === 'addItem').map(o => o.code.toLowerCase())));
+  const free = cat.items.filter(i => i[1] && !have.has(String(i[1]).toLowerCase())).sort((a, b) => (a[0] < b[0] ? -1 : 1));
+  pickList({ title: t('Add an item'), options: free.map(i => i[0]), search: true, onPick: name => {
+    const it = free.find(i => i[0] === name);
+    confirmBox(t('Add an item'), name + ' (' + it[1] + '). ' + t('It is added to the Avail list for everyone.'), 'Add', false, () => { openAfter = it[1].toLowerCase(); addItem(it[1]); toast('Adding…'); });
+  } });
+}
+function openAdded() {
+  const r = openAfter && S.rows.find(x => x.code.toLowerCase() === openAfter); if (!r) return;
+  openAfter = ''; if (U.tab !== 'avail') return;
+  toast('Item added.'); openDetail(r);
+}
 function renderAvail(box) {
   const rows = availRows(), q = norm(U.q), shown = rows.filter(r => match(r, q));
-  const nn = newItems().length;
-  if (nn) box.append(h('button', { class: 'nudge', type: 'button', onclick: newItemsSheet }, h('span', {}, h('b', {}, nn === 1 ? t('1 new item now has CTGrow on hand') : fmtNum(nn) + ' ' + t('new items now have CTGrow on hand')), h('small', {}, t('Tap to add them to this list'))), h('span', { class: 'btn sm primary' }, t('Review'))));
   box.append(h('div', { class: 'sect' }, h('span', { class: 'grow' }, t('CTGrow Avail Filter'))));
   box.append(h('div', { class: 'card-t frow' }, h('b', {}, t('HB Only')), checkbox(S.hbOnly, t('HB Only'), () => setHb(!S.hbOnly))));
-  box.append(h('div', { class: 'sect' }, h('span', { class: 'grow' }, t('CTGrow Avail') + ' (' + fmtNum(shown.length) + ')'), infoBtn(availInfo)));
+  box.append(h('div', { class: 'sect' }, h('span', { class: 'grow' }, t('CTGrow Avail') + ' (' + fmtNum(shown.length) + ')'), S.loaded ? h('button', { class: 'btn addb', type: 'button', onclick: addSheet }, svg(ICON.plus), t('Add')) : null, infoBtn(availInfo)));
   if (!S.loaded) { box.append(h('div', { class: 'wait' }, t('Loading…'))); return; }
   if (!shown.length) { box.append(h('div', { class: 'empty' }, h('b', {}, t(q ? 'Nothing found' : 'No items to show')), t(q ? 'Try another word.' : 'Items appear here after a counting or transfer record.'))); return; }
   const list = h('div', { class: 'rows' });
   shown.forEach(r => list.append(h('button', { class: 'row', type: 'button', 'aria-current': String(U.sel === r.code), onclick: () => openDetail(r) },
-    h('div', { class: 'nm' }, h('b', {}, r.name), h('small', {}, [r.size, r.loc].filter(Boolean).join(' · '))), h('span', { class: 'yn ' + (isTrue(r.avail) ? 'y' : 'n') }, isTrue(r.avail) ? 'Y' : 'N'))));
+    h('div', { class: 'nm' }, h('b', {}, r.name || r.code), h('div', { class: 'qsub' }, subLine(r), typeof r.oh === 'number' && r.oh > 0 ? null : h('span', { class: 'zero' }, t('On hand 0')))), h('span', { class: 'yn ' + (isTrue(r.avail) ? 'y' : 'n') }, isTrue(r.avail) ? 'Y' : 'N'))));
   box.append(list);
-}
-function newItemsSheet() {
-  const body = h('div', { class: 'body' }), draw = () => {
-    body.textContent = '';
-    const items = newItems();
-    if (!items.length) { body.append(h('div', { class: 'empty' }, h('b', {}, t('All done')), t('No new items right now.'))); renderList(); return; }
-    body.append(h('p', { class: 'hintline' }, t('These items have CTGrow OH Qty above 0 but are not in the Avail list yet. Add puts the item in the list. Not needed hides it from this message.')));
-    items.forEach(it => body.append(h('div', { class: 'nirow' },
-      h('div', { class: 'nm' }, h('b', {}, it.name), h('small', {}, it.code + ' · ' + t('CTGrow OH Qty') + ' ' + fmtNum(it.oh))),
-      h('div', { class: 'niact' },
-        h('button', { class: 'btn sm primary', type: 'button', onclick: () => { addItem(it.code); draw(); } }, t('Add')),
-        h('button', { class: 'btn sm', type: 'button', onclick: () => { skipItem(it.code); draw(); } }, t('Not needed'))))));
-    renderList();
-  };
-  sheetOpen(t('New items'), body); draw();
 }
 function availInfo() {
   const n = availRows().length, m = S.rows.length;
   infoSheet(t('CTGrow Avail'), [
-    t('Shows items that have a CT - ITEM CODE and a CTGrow OH Qty above 0.'),
+    t('Shows all items of the Avail CTGrow tab, also those with 0 on hand.'),
     (S.hbOnly ? t('HB Only is ON: only items marked HB are shown.') : t('HB Only is OFF: all items are shown.')) + ' ' + t('Only for you, saved on this device.'),
     t('Sorted by size, A to Z. Y = available, N = not available.'),
     t('Showing') + ' ' + fmtNum(n) + ' ' + t('of') + ' ' + fmtNum(m) + ' ' + t('rows in the Avail tab.'),
-    t('To make an item show up, submit a counting or transfer record, or add it from the new items message.')]);
+    t('Items with CTGrow on hand are added to this list by themselves.') + ' ' + t('Use Add for items that are not on hand.')]);
 }
 function openDetail(r) { U.sel = r.code; if (!wide()) $('#main').classList.add('phone-detail'); renderList(); renderDetail(); $('#detailpane').scrollTop = 0; }
 function closeDetail() { U.sel = null; $('#main').classList.remove('phone-detail'); renderList(); renderDetail(); }
@@ -209,6 +199,10 @@ function stepper(value, onSet, label) {
   return h('div', { class: 'stepper' }, h('button', { type: 'button', 'aria-label': 'Less', onclick: () => bump(-1) }, '−'), inp, h('button', { type: 'button', 'aria-label': 'More', onclick: () => bump(1) }, '+'));
 }
 const toggle = (on, label, onSet) => { const b = h('button', { class: 'sw', type: 'button', role: 'switch', 'aria-checked': String(!!on), 'aria-label': label, onclick: () => { const v = b.getAttribute('aria-checked') !== 'true'; b.setAttribute('aria-checked', String(v)); onSet(v); } }); return b; };
+// Size: 4in blue, 6in purple, other sizes plain, so the eye finds them fast. The size comes from the size column, or from the end of the name in the pick list.
+const sizeCls = s => { const m = /^(4|6)\s*(in|")/i.exec(String(s || '').trim()); return m ? 'sz s' + m[1] : ''; };
+const subLine = r => h('small', {}, r.size ? h('span', { class: sizeCls(r.size) }, r.size) : null, r.loc ? (r.size ? ' · ' : '') + r.loc : null);
+const nameSized = n => { const m = /^(.*\s)([46]in)$/i.exec(n); return m ? h('span', {}, m[1], h('span', { class: sizeCls(m[2]) }, m[2])) : h('span', {}, n); };
 const fld = (label, ctl) => h('div', { class: 'fld' }, h('div', { class: 'lbl' }, t(label)), ctl);
 const ro = (label, v, fmt) => (v === '' || v == null ? null : fld(label, h('div', { class: 'ro' }, fmt ? fmt(v) : String(v))));
 const money = v => (typeof v === 'number' ? '$' + v.toFixed(2) : String(v));
@@ -246,7 +240,7 @@ function textInput(value, onSet, label) {
 
 // ---------------- Counting / Transfer forms ----------------
 const lastLoc = kind => (S.cat && S.cat.lastLoc && S.cat.lastLoc[kind]) || '';
-function newForm(kind) { return { upc: '', plant: '', qty: '', loc: lastLoc(kind), notes: '', date: ptToday() }; }
+function newForm(kind) { return { upc: '', plant: '', qty: '', loc: lastLoc(kind), notes: '', date: ptToday(), avail: null }; }
 function renderForm(box, kind) {
   const F = U.forms[kind] || (U.forms[kind] = newForm(kind));
   const cat = S.cat;
@@ -257,19 +251,25 @@ function renderForm(box, kind) {
   form.addEventListener('submit', e => { e.preventDefault(); save(); });
   // scan UPC
   const upc = h('input', { type: 'number', inputmode: 'numeric', 'aria-label': kind === 'count' ? 'Escanear UPC / Scan UPC' : 'Scan UPC', value: F.upc });
-  const upcPlants = () => (F.upc ? cat.items.filter(i => String(i[3]) === String(F.upc)) : []);
-  const useUpc = () => { const m = upcPlants(); if (m.length === 1) F.plant = m[0][0]; redraw(); };
+  // Counting: only plants that are in the Avail tab. Transfer: every plant, because a transfer can bring a new one.
+  const items = () => { if (kind !== 'count') return cat.items; const have = new Set(S.rows.map(r => r.code.toLowerCase())); return cat.items.filter(i => have.has(String(i[1]).toLowerCase())); };
+  const upcPlants = () => (F.upc ? items().filter(i => String(i[3]) === String(F.upc)) : []);
+  const useUpc = () => { const m = upcPlants(); F.avail = null; if (m.length === 1) F.plant = m[0][0]; else if (F.upc && !m.length && kind === 'count') { F.plant = ''; toast('This plant is not in the Avail list.'); } redraw(); };
   upc.addEventListener('change', () => { F.upc = upc.value.trim(); useUpc(); });
   form.append(h('div', { class: 'f' }, h('label', {}, t('Scan UPC')), h('div', { class: 'upc' }, upc, h('button', { class: 'btn', type: 'button', 'aria-label': 'Scan UPC', onclick: () => scan(v => { F.upc = v; useUpc(); }) }, svg(ICON.scan)))));
   // plant
   form.append(h('div', { class: 'f' }, h('label', {}, t('Choose Plant'), ' ', h('span', { class: 'req' }, '*')),
     h('button', { class: 'pick', type: 'button', onclick: () => {
-      const m = upcPlants(), opts = (m.length ? m : cat.items.slice().sort((a, b) => (a[0] < b[0] ? -1 : 1))).map(i => i[0]);
-      pickList({ title: t('Choose Plant'), options: opts, value: F.plant, search: true, onPick: v => { F.plant = v; redraw(); } });
-    } }, h('span', { class: F.plant ? '' : 'ph' }, F.plant || t('Choose Plant')), svg(ICON.chev).cloneNode(true))));
+      const m = upcPlants(), opts = (m.length ? m : items().slice().sort((a, b) => (a[0] < b[0] ? -1 : 1))).map(i => i[0]);
+      pickList({ title: t('Choose Plant'), options: opts, value: F.plant, search: true, onPick: v => { if (v !== F.plant) F.avail = null; F.plant = v; redraw(); } });
+    } }, F.plant ? nameSized(F.plant) : h('span', { class: 'ph' }, t('Choose Plant')), svg(ICON.chev).cloneNode(true))));
   if (item && item[1]) {
     form.append(h('div', { class: 'f' }, h('label', {}, t(kind === 'count' ? 'cantidad / Qty' : 'Qty'), ' ', h('span', { class: 'req' }, '*')),
       qtyInput(F)));
+    // Available on / off: changed here, saved together with the count
+    const row = kind === 'count' && S.rows.find(r => r.code.toLowerCase() === String(item[1]).toLowerCase());
+    if (row) form.append(h('div', { class: 'f avf' }, h('div', { class: 'grow' }, h('label', {}, t('AVAILABLE')), h('small', {}, t('Saved together with the count.'))),
+      toggle(F.avail == null ? isTrue(row.avail) : F.avail, t('AVAILABLE'), v => { F.avail = v; })));
   } else if (F.plant) form.append(h('p', { class: 'hintline' }, t('This plant has no item code yet.')));
   // location
   form.append(h('div', { class: 'f' }, h('label', {}, t('Location'), ' ', h('span', { class: 'req' }, '*')),
@@ -307,6 +307,8 @@ function renderForm(box, kind) {
     const rec = { upc: F.upc ? Number(F.upc) : '', plant: F.plant, qty: Number(F.qty), loc: F.loc, notes: F.notes };
     if (kind === 'count') rec.date = mdy(F.date);
     addRecord(kind, rec);
+    const avRow = kind === 'count' && F.avail != null && S.rows.find(r => r.code.toLowerCase() === String(item[1]).toLowerCase());
+    if (avRow && isTrue(avRow.avail) !== F.avail) editRow(avRow, { avail: F.avail });
     const code = item[1]; U.forms[kind] = { ...newForm(kind), loc: F.loc };
     toast(kind === 'count' ? 'Counting saved.' : 'Transfer saved.');
     if (kind === 'count') { // like AppSheet: after saving, open the item in Avail CTGrow
@@ -327,7 +329,7 @@ function qtyInput(F) {
 // ---------------- Quick count ----------------
 // One number box per item with the current on-hand number. Change it, tap out (or Enter) and a counting record is saved.
 const ohStr = v => (typeof v === 'number' ? String(v) : '');
-const QF = [['audit', 'Not counted 35 days'], ['hb', 'HB'], ['avail', 'Available'], ['zero', 'On hand 0']];
+const QF = [['audit', 'Not counted 22 days'], ['hb', 'HB'], ['avail', 'Available'], ['zero', 'On hand 0']];
 function quickRows() {
   const f = U.qf, q = norm(U.q);
   return S.rows.filter(r => r.code && (!f.audit || !r.lc || daysAgo(r.lc) > S.auditDays) && (!f.hb || isTrue(r.hb)) && (!f.avail || isTrue(r.avail)) && (!f.zero || !(r.oh > 0)) && match(r, q)).sort(bySize);
@@ -338,7 +340,7 @@ function quickInfo() {
   infoSheet(t('Quick count'), [t('Type the number you counted. It saves by itself when you tap out of the box or press Enter.'),
     t('Every save adds one counting record (same as the Counting tab) with your email and Pacific time. The location is the one of the latest counting record of this plant.'),
     t('If you type the same number nothing is saved. To confirm an unchanged count use the Counting tab.'),
-    t('Shows all items of the Avail CTGrow tab, also those with 0 on hand. Filters at the top can be combined.'), t('Sorted by size, A to Z.'),
+    t('Shows all items of the Avail CTGrow tab, also those with 0 on hand. Filters at the top can be combined.'), t('Sorted by size, A to Z.'), t('Y = available, N = not available. Change it in Avail CTGrow.'),
     t('Showing') + ' ' + fmtNum(quickRows().length) + ' ' + t('of') + ' ' + fmtNum(S.rows.filter(r => r.code).length) + ' ' + t('items') + '.']);
 }
 function quickCommit(code, inp, wrap) {
@@ -357,23 +359,26 @@ function patchQuick() {
     const row = S.rows.find(x => x.code === el.dataset.code); if (!row) return;
     const inp = el.querySelector('.qin'); if (inp !== document.activeElement) inp.value = ohStr(row.oh);
     const slot = el.querySelector('.qage'); if (slot) { slot.textContent = ''; const a = qAge(row); if (a) slot.append(a); }
+    const yn = el.querySelector('.yn'); if (yn) yn.replaceWith(availYN(row));
   });
 }
 function quickSameList() {
   const want = quickRows().map(r => r.code).join('|'), have = [...document.querySelectorAll('#scroll .qrow')].map(e => e.dataset.code).join('|');
   return want === have;
 }
+// Y / N = available or not, same look as in the Avail CTGrow list (only shown here, it is changed in Avail CTGrow)
+const availYN = r => { const y = isTrue(r.avail); return h('span', { class: 'yn ' + (y ? 'y' : 'n'), title: t(y ? 'Available' : 'Not available') }, y ? 'Y' : 'N'); };
 function renderQuick(box) {
   const all = S.rows.filter(r => r.code), rows = quickRows(), on = QF.some(([k]) => U.qf[k]);
   box.append(h('div', { class: 'sect' }, h('span', { class: 'grow' }, t('Quick count') + ' (' + fmtNum(rows.length) + ')'), infoBtn(quickInfo)));
   const chips = h('div', { class: 'chips', role: 'group', 'aria-label': 'Filter' });
-  QF.forEach(([k, label]) => chips.append(h('button', { class: 'chip', type: 'button', 'aria-pressed': String(!!U.qf[k]), onclick: () => { U.qf[k] = !U.qf[k]; renderList(); $('#scroll').scrollTop = 0; } }, t(label).replace('35', String(S.auditDays)))));
+  QF.forEach(([k, label]) => chips.append(h('button', { class: 'chip', type: 'button', 'aria-pressed': String(!!U.qf[k]), onclick: () => { U.qf[k] = !U.qf[k]; renderList(); $('#scroll').scrollTop = 0; } }, t(label).replace('22', String(S.auditDays)))));
   if (on) chips.append(h('button', { class: 'chip clear', type: 'button', onclick: () => { QF.forEach(([k]) => { U.qf[k] = false; }); renderList(); } }, t('Clear filters')));
   box.append(chips);
   if (!S.loaded) { box.append(h('div', { class: 'wait' }, t('Loading…'))); return; }
   if (!rows.length) { box.append(h('div', { class: 'empty' }, h('b', {}, t(U.q ? 'Nothing found' : 'No items match these filters.')))); return; }
   const list = h('div', { class: 'rows q' });
-  list.append(h('div', { class: 'qhd' }, h('span', { class: 'grow' }, t('Plant')), h('span', { class: 'qcol' }, t('CTGrow qty OH'))));
+  list.append(h('div', { class: 'qhd' }, h('span', { class: 'grow' }, t('Plant')), h('span', { class: 'qav' }, t('AVAIL')), h('span', { class: 'qcol' }, t('CTGrow qty OH'))));
   rows.forEach(r => {
     const inp = h('input', { class: 'qin', type: 'number', inputmode: 'numeric', min: '0', step: '1', autocomplete: 'off', 'aria-label': r.name + ' – ' + t('Qty on hand'), value: ohStr(r.oh) });
     const wrap = h('span', { class: 'qwrap' }, inp, h('span', { class: 'qok', 'aria-hidden': 'true' }, svg(ICON.check)));
@@ -384,7 +389,7 @@ function renderQuick(box) {
     });
     inp.addEventListener('blur', () => quickCommit(r.code, inp, wrap));
     const age = h('span', { class: 'qage' }); const a = qAge(r); if (a) age.append(a);
-    list.append(h('div', { class: 'row qrow', 'data-code': r.code }, h('div', { class: 'nm' }, h('b', {}, r.name), h('small', {}, [r.size, r.loc].filter(Boolean).join(' · '))), age, wrap));
+    list.append(h('div', { class: 'row qrow', 'data-code': r.code }, h('div', { class: 'nm' }, h('b', {}, r.name), h('div', { class: 'qsub' }, subLine(r), age)), availYN(r), wrap));
   });
   box.append(list);
 }
@@ -419,7 +424,7 @@ function renderAudit(box) {
   if (!rows.length) { box.append(h('div', { class: 'empty' }, h('b', {}, t(q ? 'Nothing found' : 'Nothing to count')))); return; }
   const list = h('div', { class: 'rows', style: 'margin-top:12px' });
   rows.forEach(x => list.append(h('button', { class: 'row', type: 'button', onclick: () => countItem(x.r) },
-    h('div', { class: 'nm' }, h('b', {}, x.r.name), h('small', {}, [x.r.size, x.r.loc].filter(Boolean).join(' · '))),
+    h('div', { class: 'nm' }, h('b', {}, x.r.name), subLine(x.r)),
     h('span', { class: 'age' + (x.d === null ? ' never' : '') }, x.d === null ? t('Never') : x.d + ' ' + t('days')))));
   box.append(list);
 }
@@ -518,7 +523,7 @@ function renderList() {
 }
 function renderAll() { renderWho(); renderTabs(); renderList(); renderDetail(); renderPill(); }
 
-// ---------------- menu / theme ----------------
+// ---------------- menu ----------------
 export function openMenu() {
   const m = $('#menu'); m.textContent = '';
   m.append(h('div', { class: 'info' }, t('Signed in as') + ' ' + (S.user ? S.user.name : '')));
@@ -557,7 +562,8 @@ export function mount() {
   addEventListener('resize', () => { if (wide()) $('#main').classList.remove('phone-detail'); renderDetail(); });
   subscribe((what, x) => {
     if (what === 'status') return renderPill();
-    if (what === 'rejected') toast(x);
+    if (what === 'rejected') { openAfter = ''; toast(x); }
+    if (what === 'data') openAdded();
     if (what === 'catalog' && (U.tab === 'count' || U.tab === 'transfer') && !$('#scroll form')) return renderList();
     if (what === 'catalog') return U.tab === 'avail' && !$('#overlay').children.length ? renderList() : undefined;
     cancelAnimationFrame(raf);

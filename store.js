@@ -4,7 +4,7 @@ import { CONFIG } from './config.js';
 import { uid } from './format.js';
 
 const K = { session: 'cgi_session', queue: 'cgi_queue', cache: 'cgi_cache', cat: 'cgi_cat' };
-export const S = { user: null, token: '', rows: [], notes: [], hbOnly: false, skipped: [], added: [], cat: null, catAt: 0, status: 'saved', queue: [], lastErr: '', ver: '', loaded: false, fromCache: false, cacheAt: 0, auditDays: 35 };
+export const S = { user: null, token: '', rows: [], notes: [], hbOnly: false, cat: null, catAt: 0, status: 'saved', queue: [], lastErr: '', ver: '', loaded: false, fromCache: false, cacheAt: 0, auditDays: 22 };
 const hbKey = () => 'cgi_hb_' + (S.user && S.user.email || '');
 const subs = new Set();
 export const subscribe = f => { subs.add(f); return () => subs.delete(f); };
@@ -23,7 +23,7 @@ export function restore() {
   S.token = s.token; S.user = { name: s.name, email: s.email }; S.hbOnly = jget(hbKey()) === true;
   S.queue = jget(K.queue) || [];
   const c = jget(K.cache);
-  if (c && c.rows) { S.rows = c.rows; S.notes = c.notes || []; S.skipped = c.skipped || []; S.auditDays = c.auditDays || 35; S.cacheAt = c.at || 0; S.fromCache = true; S.loaded = true; S.queue.forEach(applyLocal); }
+  if (c && c.rows) { S.rows = c.rows; S.notes = c.notes || []; S.auditDays = c.auditDays || 22; S.cacheAt = c.at || 0; S.fromCache = true; S.loaded = true; S.queue.forEach(applyLocal); }
   const cat = jget(K.cat); if (cat && cat.items) { S.cat = cat; S.catAt = cat.at || 0; }
   return true;
 }
@@ -44,11 +44,11 @@ export async function load(quiet) {
     if (!quiet && !S.loaded) setStatus('saving');
     const r = await api.call('load', {}, S.token);
     if (r.error) { setStatus('err', r.error); emit('loaderror', r.error); return; }
-    S.rows = r.rows; S.notes = r.notes; S.skipped = r.skipped || []; S.added = []; S.ver = r.ver; S.auditDays = r.auditDays || 35;
+    S.rows = r.rows; S.notes = r.notes; S.ver = r.ver; S.auditDays = r.auditDays || 22;
     S.loaded = true; S.fromCache = false; S.cacheAt = Date.now();
     S.queue.forEach(applyLocal); // keep changes that are still waiting to be sent
     applyHolds();
-    jset(K.cache, { rows: S.rows, notes: S.notes, skipped: S.skipped, auditDays: S.auditDays, at: S.cacheAt });
+    jset(K.cache, { rows: S.rows, notes: S.notes, auditDays: S.auditDays, at: S.cacheAt });
     if (!S.queue.length) setStatus('saved'); else emit('status');
     emit('data');
   } catch (e) { onFail(e); }
@@ -72,8 +72,6 @@ export const refreshNow = async () => { await flush(); await load(true); await l
 const rowOf = (r, fp) => S.rows.find(x => x.r === r && x.fp === fp);
 function applyLocal(op) {
   if (op.t === 'avail') { const row = rowOf(op.r, op.fp); if (row) { Object.assign(row, op.patch); row.edited = op.at || row.edited; } }
-  else if (op.t === 'addItem') { if (!S.added.includes(op.code.toLowerCase())) S.added.push(op.code.toLowerCase()); }
-  else if (op.t === 'skipItem') { if (!S.skipped.includes(op.code.toLowerCase())) S.skipped.push(op.code.toLowerCase()); }
   else if (op.t === 'count') { const row = S.rows.find(x => x.code === op.code); if (row) { row.lc = op.at; if (op.quick) row.oh = Number(op.qty); } }
   else if (op.t === 'noteAdd') { if (!S.notes.some(n => n.pending === op.id)) S.notes.push({ r: 0, text: op.text, fp: '', pending: op.id }); }
   else if (op.t === 'noteEdit') { const n = S.notes.find(x => x.r === op.r && x.fp === op.fp); if (n) n.text = op.text; }
@@ -100,6 +98,8 @@ function ptNow() {
   return g('year') + '-' + g('month') + '-' + g('day') + 'T' + g('hour') + ':' + g('minute') + ':' + g('second');
 }
 export function editRow(row, patch) { enqueue({ t: 'avail', r: row.r, fp: row.fp, patch: { ...patch }, at: ptNow() }); }
+// Add an item to the Avail tab, also when nothing is on hand
+export const addItem = code => enqueue({ t: 'addItem', code });
 // HB Only: off by default, remembered per person on this device (not shared)
 export function setHb(v) { S.hbOnly = !!v; jset(hbKey(), S.hbOnly); emit('data'); }
 export function addRecord(kind, rec) {
@@ -135,8 +135,6 @@ export function undoQuick(info) {
   if (typeof info.prev === 'number') { quickCount(info.row, info.prev, 'Undo of quick count (app)'); return 'reverted'; }
   return 'none';
 }
-export const addItem = code => enqueue({ t: 'addItem', code });
-export const skipItem = code => enqueue({ t: 'skipItem', code });
 export const noteAdd = text => enqueue({ t: 'noteAdd', text });
 export const noteEdit = (n, text) => enqueue({ t: 'noteEdit', r: n.r, fp: n.fp, text });
 export const noteDel = n => enqueue({ t: 'noteDel', r: n.r, fp: n.fp });
