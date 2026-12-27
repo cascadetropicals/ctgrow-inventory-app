@@ -147,6 +147,7 @@ button{cursor:pointer}
 .sheet .search input{width:100%;min-height:48px;border:1.5px solid var(--line);border-radius:12px;background:var(--surface);padding:0 14px;font-size:16px;outline:0}
 .optlist{padding:4px 8px}
 .opt{display:flex;align-items:center;gap:12px;width:100%;min-height:52px;padding:8px 10px;border:0;border-radius:10px;background:transparent;text-align:left}
+.optlist .opt{content-visibility:auto;contain-intrinsic-size:auto 52px}
 .opt:active{background:var(--line-2)}
 .opt i{flex:0 0 22px;height:22px;border-radius:50%;border:2px solid var(--ink-3)}
 .opt[aria-checked=true] i{border-color:var(--spruce);background:radial-gradient(var(--spruce) 45%,transparent 50%)}
@@ -220,3 +221,15 @@ button{cursor:pointer}
 .avf small{display:block;color:var(--ink-3);font-size:13px}
 .zero{display:inline-block;padding:1px 7px;border-radius:7px;background:var(--line-2);color:var(--ink-2);font-size:12px;font-weight:700}
 .addb{min-height:40px;padding:0 14px 0 10px;display:inline-flex;align-items:center;gap:4px;font:700 14px/1 var(--font)}
+
+/* weekly avail check */
+.week{margin:12px 12px 0;padding:12px 14px;border-radius:14px;border:1px solid var(--line);background:var(--surface)}
+.week.ok{background:var(--green-tint);border-color:transparent}
+.week.warn{background:var(--amber-tint);border-color:transparent}
+.wtop{display:flex;align-items:center;gap:8px;font-size:16px}
+.wtop svg{width:22px;height:22px;flex:0 0 auto;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.week.ok .wtop{color:var(--green)}
+.week.warn .wtop{color:var(--amber)}
+.week p{margin:4px 0 0;color:var(--ink-2);font-size:14px}
+.week .chip{margin-top:10px}
+.tab .cnt.warn{background:var(--amber)}

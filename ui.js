@@ -30,7 +30,7 @@ const ICON = {
 const TABS = [['count', 'Counting', ICON.count], ['avail', 'Avail CTGrow', ICON.avail], ['audit', 'Audit', ICON.audit], ['quick', 'Quick count', ICON.quick], ['transfer', 'Transfer', ICON.transfer], ['notes', 'Notes', ICON.notes]];
 
 // ---------------- state ----------------
-const U = { tab: 'count', sel: null, q: '', forms: { count: null, transfer: null }, qf: { audit: false, hb: false, avail: false, zero: false }, qDirty: false };
+const U = { tab: 'count', sel: null, q: '', forms: { count: null, transfer: null }, qf: { audit: false, hb: false, avail: false, zero: false }, weekOnly: false, qDirty: false };
 try { const v = JSON.parse(localStorage.getItem('cgi_ui') || '{}'); if (TABS.some(x => x[0] === v.tab)) U.tab = v.tab; } catch (e) { /* ignore */ }
 const saveUi = () => { try { localStorage.setItem('cgi_ui', JSON.stringify({ tab: U.tab })); } catch (e) { /* ignore */ } };
 const wide = () => matchMedia('(min-width:900px)').matches;
@@ -52,6 +52,27 @@ function auditRows() {
   const lim = S.auditDays;
   return baseRows().map(r => ({ r, d: r.lc ? daysAgo(r.lc) : null })).filter(x => x.d === null || x.d > lim)
     .sort((a, b) => (a.d === null ? 1e9 : a.d) === (b.d === null ? 1e9 : b.d) ? bySize(a.r, b.r) : (b.d === null ? 1e9 : b.d) - (a.d === null ? 1e9 : a.d));
+}
+
+// ---------------- weekly avail check ----------------
+// Same rule as the tab "performance" in AVAIL CG: an avail update counts when more than 10 items were edited. Here per week, Monday to Sunday, Pacific time.
+const AVAIL_MIN = 10;
+const editDay = r => (/^\d{4}-\d{2}-\d{2}/.test(r.edited || '') ? dayNum(r.edited) : null);
+const weekStart = () => { const d = dayNum(ptToday()); return d - ((new Date(d * 864e5).getUTCDay() + 6) % 7); };
+const editedThisWeek = r => { const d = editDay(r); return d !== null && d >= weekStart(); };
+// available now or later, and nobody edited it this week
+const notEditedRows = () => S.rows.filter(r => r.code && (isTrue(r.avail) || isTrue(r.future) || Number(r.qty) > 0 || Number(r.fqty) > 0) && !editedThisWeek(r));
+function weekState() {
+  const rows = S.rows.filter(r => r.code && editDay(r) !== null), n = rows.filter(editedThisWeek).length;
+  const last = rows.reduce((m, r) => (r.edited > m ? r.edited : m), '');
+  return { n, done: n > AVAIL_MIN, last, lastN: last ? rows.filter(r => editDay(r) === dayNum(last)).length : 0 };
+}
+function weekCard(inAvail) {
+  const w = weekState(), left = notEditedRows().length;
+  return h('div', { class: 'week ' + (w.done ? 'ok' : 'warn') },
+    h('div', { class: 'wtop' }, svg(w.done ? ICON.check : ICON.audit), h('b', {}, t(w.done ? 'Avail was updated this week' : 'Avail was not updated this week yet'))),
+    h('p', {}, t('Items edited since Monday') + ': ' + fmtNum(w.n) + '. ' + (w.done ? '' : t('It counts as updated with more than') + ' ' + AVAIL_MIN + '. ') + (w.last ? t('Last edited') + ': ' + mdy(w.last) + ' (' + fmtNum(w.lastN) + ' ' + t('items') + ').' : '')),
+    left || U.weekOnly ? h('button', { class: 'chip', type: 'button', 'aria-pressed': String(inAvail && U.weekOnly), onclick: () => { if (inAvail) { U.weekOnly = !U.weekOnly; renderList(); } else { go('avail'); U.weekOnly = true; renderList(); } } }, t('Available, not edited this week') + ' (' + fmtNum(left) + ')') : null);
 }
 
 // ---------------- dialogs ----------------
@@ -80,7 +101,7 @@ function pickList({ title, options, value, onPick, search, plain }) {
     list.textContent = '';
     const f = options.filter(o => !q || norm(o).includes(q));
     if (!f.length) list.append(h('div', { class: 'empty' }, t('Nothing found')));
-    f.slice(0, 300).forEach(o => list.append(h('button', { class: 'opt', type: 'button', role: 'radio', 'aria-checked': String(o === value), onclick: () => { close(); onPick(o); } }, h('i', {}), nameSized(o))));
+    f.forEach(o => list.append(h('button', { class: 'opt', type: 'button', role: 'radio', 'aria-checked': String(o === value), onclick: () => { close(); onPick(o); } }, h('i', {}), nameSized(o))));
   };
   const inp = h('input', { type: 'search', placeholder: 'Search', 'aria-label': 'Search', autocomplete: 'off' });
   inp.addEventListener('input', () => draw(norm(inp.value)));
@@ -127,10 +148,10 @@ function renderTabs() {
   const nav = $('#tabs'); nav.textContent = '';
   const nAudit = S.loaded ? auditRows().length : 0;
   TABS.forEach(([id, label, icon]) => nav.append(h('button', { class: 'tab', type: 'button', role: 'tab', 'aria-selected': String(U.tab === id), onclick: () => go(id) },
-    svg(icon), h('span', {}, t(label)), id === 'audit' && nAudit ? h('b', { class: 'cnt' }, nAudit > 99 ? '99+' : nAudit) : null)));
+    svg(icon), h('span', {}, t(label)), id === 'audit' && nAudit ? h('b', { class: 'cnt' }, nAudit > 99 ? '99+' : nAudit) : id === 'avail' && S.loaded && !weekState().done ? h('b', { class: 'cnt warn', title: t('Avail was not updated this week yet') }, '!') : null)));
 }
 function go(tab, keepSel) {
-  U.tab = tab; if (!keepSel) { U.sel = null; $('#main').classList.remove('phone-detail'); } U.q = ''; $('#search').value = ''; saveUi(); renderAll();
+  U.tab = tab; U.weekOnly = false; if (!keepSel) { U.sel = null; $('#main').classList.remove('phone-detail'); } U.q = ''; $('#search').value = ''; saveUi(); renderAll();
   $('#scroll').scrollTop = 0;
 }
 function renderWho() { const w = $('#whoami'); w.textContent = S.user ? S.user.name : ''; w.hidden = !S.user; $('#userInit').textContent = S.user && S.user.name ? S.user.name[0].toUpperCase() : '?'; }
@@ -157,12 +178,13 @@ function openAdded() {
   toast('Item added.'); openDetail(r);
 }
 function renderAvail(box) {
-  const rows = availRows(), q = norm(U.q), shown = rows.filter(r => match(r, q));
+  const only = U.weekOnly ? new Set(notEditedRows()) : null, rows = availRows().filter(r => !only || only.has(r)), q = norm(U.q), shown = rows.filter(r => match(r, q));
+  if (S.loaded) box.append(weekCard(true));
   box.append(h('div', { class: 'sect' }, h('span', { class: 'grow' }, t('CTGrow Avail Filter'))));
   box.append(h('div', { class: 'card-t frow' }, h('b', {}, t('HB Only')), checkbox(S.hbOnly, t('HB Only'), () => setHb(!S.hbOnly))));
   box.append(h('div', { class: 'sect' }, h('span', { class: 'grow' }, t('CTGrow Avail') + ' (' + fmtNum(shown.length) + ')'), S.loaded ? h('button', { class: 'btn addb', type: 'button', onclick: addSheet }, svg(ICON.plus), t('Add')) : null, infoBtn(availInfo)));
   if (!S.loaded) { box.append(h('div', { class: 'wait' }, t('Loading…'))); return; }
-  if (!shown.length) { box.append(h('div', { class: 'empty' }, h('b', {}, t(q ? 'Nothing found' : 'No items to show')), t(q ? 'Try another word.' : 'Items appear here after a counting or transfer record.'))); return; }
+  if (!shown.length) { box.append(h('div', { class: 'empty' }, h('b', {}, t(q ? 'Nothing found' : 'No items to show')), t(q ? 'Try another word.' : U.weekOnly ? 'All available items were edited this week.' : 'Items appear here after a counting or transfer record.'))); return; }
   const list = h('div', { class: 'rows' });
   shown.forEach(r => list.append(h('button', { class: 'row', type: 'button', 'aria-current': String(U.sel === r.code), onclick: () => openDetail(r) },
     h('div', { class: 'nm' }, h('b', {}, r.name || r.code), h('div', { class: 'qsub' }, subLine(r), typeof r.oh === 'number' && r.oh > 0 ? null : h('span', { class: 'zero' }, t('On hand 0')))), h('span', { class: 'yn ' + (isTrue(r.avail) ? 'y' : 'n') }, isTrue(r.avail) ? 'Y' : 'N'))));
@@ -175,7 +197,8 @@ function availInfo() {
     (S.hbOnly ? t('HB Only is ON: only items marked HB are shown.') : t('HB Only is OFF: all items are shown.')) + ' ' + t('Only for you, saved on this device.'),
     t('Sorted by size, A to Z. Y = available, N = not available.'),
     t('Showing') + ' ' + fmtNum(n) + ' ' + t('of') + ' ' + fmtNum(m) + ' ' + t('rows in the Avail tab.'),
-    t('Items with CTGrow on hand are added to this list by themselves.') + ' ' + t('Use Add for items that are not on hand.')]);
+    t('Items with CTGrow on hand are added to this list by themselves.') + ' ' + t('Use Add for items that are not on hand.'),
+    t('Avail this week: counts the items edited since Monday (Pacific time). More than 10 means the avail was updated, same rule as for the CTG avail.')]);
 }
 function openDetail(r) { U.sel = r.code; if (!wide()) $('#main').classList.add('phone-detail'); renderList(); renderDetail(); $('#detailpane').scrollTop = 0; }
 function closeDetail() { U.sel = null; $('#main').classList.remove('phone-detail'); renderList(); renderDetail(); }
@@ -414,6 +437,7 @@ function noteSheet(n) {
 
 // ---------------- Audit ----------------
 function renderAudit(box) {
+  if (S.loaded) box.append(weekCard(false));
   const all = auditRows(), total = baseRows().length, q = norm(U.q), rows = all.filter(x => match(x.r, q));
   box.append(h('div', { class: 'sect' }, h('span', { class: 'grow' }, t('Not counted in') + ' ' + S.auditDays + ' ' + t('days')), infoBtn(() => infoSheet(t('Audit'), [
     t('Shows items in the Avail CTGrow list (item code and CTGrow OH Qty above 0) with no counting record in the last') + ' ' + S.auditDays + ' ' + t('days (Pacific time).'),
