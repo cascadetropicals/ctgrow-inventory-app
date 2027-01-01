@@ -230,3 +230,24 @@ button{cursor:pointer}
 .week.warn{background:var(--amber-tint);color:var(--amber)}
 .week .chip{flex:0 0 auto;margin:0;padding-left:12px;padding-right:12px}
 .tab .cnt.warn{background:var(--amber)}
+
+/* feedback: tap the thing, the app takes the screenshot (feedback.js) */
+.pickbar{position:fixed;inset:0 0 auto;z-index:70;display:flex;align-items:center;gap:8px;min-height:calc(64px + env(safe-area-inset-top));padding:env(safe-area-inset-top) 14px 0;background:var(--ink);color:#fff}
+.pickbar b{flex:1;font-size:15px;line-height:1.2}
+.pickbar button{flex:none;min-height:44px;padding:0 14px;border-radius:999px;border:1.5px solid rgba(255,255,255,.6);background:none;color:#fff;font-weight:600;font-size:15px}
+.pickbar .all{background:#fff;border-color:#fff;color:var(--ink)}
+.pickbox{position:fixed;z-index:69;pointer-events:none;border:3px solid #d9730d;background:rgba(217,115,13,.15);border-radius:8px}
+.picking,.picking *{cursor:pointer!important}
+.fbform h3{margin:14px 0 8px;font:700 17px/1.2 var(--display)}
+.fbabout{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.fbabout b{flex:1 1 220px;min-width:0;overflow-wrap:anywhere;font-size:15px}.fbabout .btn{min-height:44px}
+.fbkinds{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.fbkinds button{min-height:48px;padding:0 4px;border:1.5px solid var(--line);border-radius:12px;background:var(--surface);font-weight:700}
+.fbkinds button[aria-pressed=true]{background:var(--spruce);border-color:var(--spruce);color:var(--on-spruce)}
+.fbform textarea{width:100%;margin:10px 0 6px;padding:10px 12px;border:1.5px solid var(--line);border-radius:12px;background:var(--surface);font-size:16px;resize:vertical}
+.fbadd{width:100%;border-style:dashed}.fbform .err{min-height:20px;margin:8px 0 0;color:var(--red);font-weight:600}
+.fbthumbs{display:flex;flex-wrap:wrap;gap:12px;margin-bottom:10px}.fbthumbs div{position:relative;margin-top:8px}
+.fbthumbs img{display:block;width:84px;height:84px;object-fit:cover;object-position:top;border-radius:10px;border:1px solid var(--line)}
+.fbthumbs button{position:absolute;top:-6px;right:-6px;width:44px;height:44px;padding:0;border:0;background:none}
+.fbthumbs button span{display:grid;place-items:center;width:26px;height:26px;margin:0 0 18px auto;border-radius:50%;background:var(--ink);color:#fff;font-size:13px}
+@media (max-width:430px){.top{padding-left:10px;padding-right:8px;gap:4px}.brand{gap:8px}.brand h1{font-size:17px}.top-r{gap:0}.top .icon-btn:not(.user){min-width:42px}}

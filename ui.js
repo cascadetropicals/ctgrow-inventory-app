@@ -3,6 +3,8 @@ import { S, subscribe, editRow, addItem, setHb, addRecord, countedToday, showOh,
 import { fmtNum, norm } from './format.js';
 import { t, getLang, setLang } from './i18n.js';
 import * as api from './api.js';
+import { CONFIG } from './config.js';
+import { startPick, feedbackBusy } from './feedback.js';
 
 const $ = s => document.querySelector(s);
 export function h(tag, attrs, ...kids) {
@@ -76,7 +78,7 @@ function weekCard() {
 }
 
 // ---------------- dialogs ----------------
-function sheetOpen(title, body, footer) {
+export function sheetOpen(title, body, footer) {
   const ov = $('#overlay'), close = () => { ov.hidden = true; ov.textContent = ''; document.body.style.overflow = ''; };
   const sheet = h('div', { class: 'sheet', role: 'dialog', 'aria-modal': 'true' }, h('header', {}, h('h2', {}, title), h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Close', onclick: close }, '✕')), body, footer || null);
   ov.textContent = ''; ov.append(sheet); ov.hidden = false; document.body.style.overflow = 'hidden'; ov.onclick = e => { if (e.target === ov) close(); };
@@ -461,7 +463,7 @@ async function countItem(r) {
 }
 
 
-// ---------------- feedback popup (anonymous, about once a month) ----------------
+// ---------------- monthly feedback popup with two scores (the Feedback button is in feedback.js) ----------------
 const FB = { MIN_DAYS: 3, COOLDOWN_DAYS: 30, SNOOZE_DAYS: 7, MAX_DISMISS: 2, DELAY_MS: 20000, QUIET_MS: 7000, MAX_PHOTOS: 3, EDGE: 1400, QUALITY: 0.78 };
 const FBK = { last: 'cgi_fbLast', snooze: 'cgi_fbSnooze', dismiss: 'cgi_fbDismiss', month: 'cgi_fbMonth', days: 'cgi_daysUsed' };
 const lsGet = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
@@ -470,7 +472,7 @@ const startMs = Date.now(); let lastTouch = Date.now(), fbShown = false, fbOpen 
 ['pointerdown', 'keydown', 'input'].forEach(ev => addEventListener(ev, () => { lastTouch = Date.now(); }, true));
 function fbNoteDay() { const d = ptToday(), days = (lsGet(FBK.days) || '').split(',').filter(Boolean); if (!days.includes(d)) { days.push(d); lsSet(FBK.days, days.slice(-60).join(',')); } }
 function fbDue() {
-  if (fbShown || fbOpen || !S.user || $('#app').hidden || !$('#overlay').hidden) return false;
+  if (fbShown || fbOpen || feedbackBusy() || !S.user || $('#app').hidden || !$('#overlay').hidden) return false;
   if (Date.now() - startMs < FB.DELAY_MS || Date.now() - lastTouch < FB.QUIET_MS || S.status === 'saving') return false;
   if ((lsGet(FBK.days) || '').split(',').filter(Boolean).length < FB.MIN_DAYS) return false;
   const month = ptToday().slice(0, 7), now = Date.now();
@@ -480,7 +482,7 @@ function fbDue() {
   return !['INPUT', 'TEXTAREA'].includes(document.activeElement && document.activeElement.tagName);
 }
 const SCALE = ['Strongly disagree', 'Disagree', 'Neutral', 'Agree', 'Strongly agree'];
-function fbCompress(file) {
+export function fbCompress(file) {
   return new Promise((ok, no) => {
     const img = new Image(), url = URL.createObjectURL(file);
     img.onload = () => { const k = Math.min(1, FB.EDGE / Math.max(img.width, img.height)), c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
@@ -516,7 +518,7 @@ export function showFeedback(auto) {
     else if (step === 1) body.append(scale('The app helps me do my work.', 'q2'), h('div', { style: 'margin-top:8px' }, photoBtn(true)));
     else {
       const ta = h('textarea', { maxlength: '500', 'aria-label': 'Note', style: 'min-height:110px' }); ta.value = A.q3; ta.addEventListener('input', () => { A.q3 = ta.value; });
-      body.append(h('p', { style: 'font-weight:700;color:var(--ink);font-size:18px' }, t('Anything else? (optional)')), h('p', { class: 'hintline' }, t('Please do not write names.')), ta, h('div', { style: 'margin-top:10px' }, photoBtn(false)),
+      body.append(h('p', { style: 'font-weight:700;color:var(--ink);font-size:18px' }, t('Anything else? (optional)')), ta, h('div', { style: 'margin-top:10px' }, photoBtn(false)),
         h('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;margin-top:10px' }, A.photos.map((p, i) => h('div', { style: 'position:relative' }, h('img', { src: 'data:image/jpeg;base64,' + p, alt: '', style: 'width:84px;height:84px;object-fit:cover;border-radius:10px;border:1px solid var(--line)' }),
           h('button', { type: 'button', class: 'icon-btn sm', 'aria-label': 'Remove photo', style: 'position:absolute;top:-8px;right:-8px;background:var(--surface);border:1px solid var(--line);min-width:30px;min-height:30px', onclick: () => { A.photos.splice(i, 1); draw(); } }, '✕')))),
         wide() ? h('p', { class: 'hintline' }, t('You can also paste or drop a screenshot here.')) : null);
@@ -529,7 +531,7 @@ export function showFeedback(auto) {
     if (!A.q1 && !A.q2 && !A.q3.trim() && !A.photos.length) { toast('Please answer at least one question.'); return; }
     sending = true;
     try {
-      const r = await api.call('feedback', { q1: A.q1 || '', q2: A.q2 || '', q3: A.q3, photos: A.photos, lang: getLang() }, S.token);
+      const r = await api.call('feedback', { q1: A.q1 || '', q2: A.q2 || '', q3: A.q3, photos: A.photos, lang: getLang(), version: CONFIG.VERSION }, S.token);
       if (r.error) throw new Error(r.error);
       lsSet(FBK.last, String(Date.now())); close(); finish(); toast('Thank you for your feedback!');
     } catch (e) { sending = false; toast('Could not send. Your answer is kept, try again.'); }
@@ -556,7 +558,7 @@ export function openMenu() {
   if (S.lastErr) m.append(h('div', { class: 'errl' }, S.lastErr));
   m.append(
     h('button', { type: 'button', onclick: () => { m.hidden = true; applyLang(getLang() === 'es' ? 'en' : 'es'); } }, t('Language') + ': ' + (getLang() === 'es' ? 'Español → English' : 'English → Español')),
-    h('button', { type: 'button', onclick: () => { m.hidden = true; showFeedback(false); } }, t('Give feedback')),
+    h('button', { type: 'button', onclick: () => { m.hidden = true; startPick(); } }, t('Give feedback')),
     h('a', { href: 'https://cascadetropicals.github.io/ctg-dash-app/' }, t('Open CTG Dash')),
     h('button', { type: 'button', onclick: () => { m.hidden = true; refreshNow(); } }, t('Refresh now')),
     h('button', { type: 'button', onclick: () => { m.hidden = true; logout(); } }, t('Switch user')));
@@ -583,6 +585,7 @@ export function mount() {
   $('#clearSearch').addEventListener('click', () => { U.q = ''; $('#search').value = ''; renderList(); });
   $('#syncBtn').addEventListener('click', () => { $('#syncBtn').classList.add('spin'); refreshNow().finally(() => $('#syncBtn').classList.remove('spin')); });
   $('#pill').addEventListener('click', () => refreshNow());
+  $('#fbBtn').addEventListener('click', () => startPick());
   $('#userBtn').addEventListener('click', e => { e.stopPropagation(); openMenu(); });
   addEventListener('resize', () => { if (wide()) $('#main').classList.remove('phone-detail'); renderDetail(); });
   subscribe((what, x) => {

@@ -1,6 +1,6 @@
 // Network-first app shell. Bump the version here AND in config.js on every release (build.sh checks both).
-const V = 'cgi-v11';
-const SHELL = ['./', 'index.html', 'manifest.webmanifest', 'app.css', 'main.js', 'ui.js', 'store.js', 'api.js', 'demo.js', 'i18n.js', 'format.js', 'config.js',
+const V = 'cgi-v12';
+const SHELL = ['./', 'index.html', 'manifest.webmanifest', 'app.css', 'main.js', 'ui.js', 'feedback.js', 'html2canvas.min.js', 'store.js', 'api.js', 'demo.js', 'i18n.js', 'format.js', 'config.js',
   'figtree-latin-wght-normal.woff2', 'bricolage-grotesque-latin-wght-normal.woff2', 'icon.svg', 'icon-192.png', 'icon-512.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(V).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== V).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
